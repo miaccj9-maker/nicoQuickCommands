@@ -72,7 +72,7 @@ import { saveSettingsDebounced } from '../../../../script.js';
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.13.0';
+const MODULE_VERSION = '1.14.0';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -489,7 +489,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.13.0';
+    var MODULE_VERSION = '1.14.0';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -4692,6 +4692,7 @@ var nqcArchive = (function(){
         [500, 1500, 3500].forEach(function(ms){ arcTimeout(function(){ if(!switching && !deleting) scheduleWorldbookApply(); }, ms); });
         [700, 1800, 3800].forEach(function(ms){ arcTimeout(function(){ if(!switching && !deleting) schedulePresetApply(); }, ms); });
         ensureChatObserver();
+        try{ insMigratePlay(); }catch(e){ /* 迁移失败不影响其他功能 */ }
         insWatchActivity();
         window.__nqcArchiveMod = mod;
         try{ console.log('[nqc-arc] 聊天存档管理器已并入快捷指令面板 v'+MODULE_VERSION); }catch(e){}
@@ -4703,7 +4704,7 @@ var nqcArchive = (function(){
        内容：存档数 · 总楼层 · 游玩时长 + 简介 + 最近活跃 + 存档缩略条
        纯展示层：不另起浮层，不改动存档列表与加载逻辑，点缩略图时复用 loadChat
        ========================================================== */
-    var INS_SEED_SEC_PER_FLOOR = 40; // 历史时长估算：每楼约 40 秒，只在首次打开时折算一次
+    var INS_PLAY_VER = 2;            // 计时口径版本：2 = 只认真实活跃，不再按楼层估算
     var INS_TICK_MS = 20000;         // 活跃计时粒度
     var INS_IDLE_GAP = 180000;       // 3 分钟无任何输入视为挂机，不再计时
     var INS_OPEN_CAP_SEC = 120;      // 单次结算最多补 2 分钟，避免休眠/挂起后一次跳太多
@@ -4739,16 +4740,26 @@ var nqcArchive = (function(){
         if(!s.playtime || typeof s.playtime !== 'object') s.playtime = {};
         return s.playtime;
     }
-    function insSecondsOf(avatar, floors){
+    /* 时长只认真实活跃：首次看到这个角色就从 0 开始，不再按楼层折算历史 */
+    function insSecondsOf(avatar){
         var map = insPlayMap();
         var rec = map[avatar];
         if(!rec || typeof rec !== 'object'){
-            rec = { t: Math.max(0, Math.round((Number(floors) || 0) * INS_SEED_SEC_PER_FLOOR)), est: 1 };
+            rec = { t: 0, since: Date.now() };
             map[avatar] = rec;
             saveSettings();
         }
         var t = Number(rec.t);
         return Number.isFinite(t) ? Math.max(0, t) : 0;
+    }
+    /* 一次性迁移：把旧口径（含按楼层估出来的 est 记录）整体清空，从当前版本起重新累计 */
+    function insMigratePlay(){
+        var s = getSettings();
+        if(!s) return;
+        if(Number(s.playtimeVer) === INS_PLAY_VER) return;
+        s.playtime = {};
+        s.playtimeVer = INS_PLAY_VER;
+        saveSettings();
     }
     function insAddSeconds(avatar, sec){
         if(!avatar || !(sec > 0)) return;
@@ -4957,7 +4968,7 @@ var nqcArchive = (function(){
                 '<button type="button" class="nqc-ip-btn is-primary" data-act="latest">继续聊天</button>' +
                 '<button type="button" class="nqc-ip-btn" data-act="list">存档列表</button>' +
             '</div>' +
-            '<div class="nqc-ip-foot">时长含历史估算，之后按真实活跃累计 · 数据只存本地</div>';
+            '<div class="nqc-ip-foot">时长按真实活跃累计 · 今日在线算页面可见时长 · 数据只存本地</div>';
     }
     /* 资料卡固定插在存档面板里、角色头像横条的正下方，不另起浮层；
        切换角色时原地换内容，再次点同一个头像（列表收起）时一起收起 */
@@ -5050,7 +5061,7 @@ var nqcArchive = (function(){
             if(statsEl) statsEl.classList.remove('is-loading');
             card.querySelector('[data-k="saves"]').textContent = insFmtNum(data.saves);
             card.querySelector('[data-k="floors"]').textContent = insFmtNum(data.floors);
-            card.querySelector('[data-k="time"]').textContent = insFmtDur(insSecondsOf(avatar, data.floors));
+            card.querySelector('[data-k="time"]').textContent = insFmtDur(insSecondsOf(avatar));
             if(metaEl) metaEl.textContent = data.err
                 ? '存档读取失败 · 点右上角 ↻ 重试'
                 : (data.last ? ('最近活跃 ' + (formatDateTime(data.last) || insFmtDay(data.last))) : '还没有开始这段故事');
