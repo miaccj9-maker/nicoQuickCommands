@@ -51,6 +51,19 @@
  * v1.6.6 更新：修复手机端方案弹窗首次点“保存”被键盘/焦点拦截的问题；条目渲染与搜索改为更轻量的批量处理。
  * v1.7.4 更新：世界书方案条被原生面板重绘成空壳后自动补建；下拉空值/占位项不再误取第一本世界书。
  * v1.7.5 更新：存档绑定用户设定后，进档时先写入 chat_metadata.persona，酒馆不再弹「选择面具」。
+ * v1.8.0 更新：原「角色主题绑定」扩展整体并入本插件——
+ *   移除该扩展在扩展设置页的独立面板，功能改到面板内「主题绑定」页：
+ *   当前角色卡片 / 自动应用开关 / 角色搜索 / 主题选择弹窗；
+ *   旧绑定数据（extension_settings['character-theme-binder']）首次加载自动迁移；
+ *   切换角色仍按原逻辑自动套用主题（去重 + 防抖，不重复重载，不卡顿）。
+ * v1.8.3 更新：
+ *   存档卡片的信息分层：楼层条数 / 存档大小 / 绑定 chips 一律完整显示不省略；
+ *   最后一条消息正文只保留最多两行摘要，超出以省略号收尾，避免超长消息把卡片撑高。
+ *
+ * v1.8.2 更新：
+ *   1) 存档卡片不再单开「聊天楼层」条，楼层数就在原有的「N 条 · 大小」里；
+ *   2) 存档卡片标题 / 元信息 / 最后一条消息预览全部完整展示（可换行，不再出现省略号）；
+ *   3) 世界书方案按当前所选世界书读取（编辑器选中 > 当前存档绑定 > 角色绑定 > 全局唯一兜底）。
  *
  * 纯前端扩展，不修改 SillyTavern 核心代码；禁用或删除本扩展即可完全移除。
  */
@@ -59,7 +72,7 @@ import { saveSettingsDebounced } from '../../../../script.js';
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.7.7';
+const MODULE_VERSION = '1.12.0';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -86,9 +99,24 @@ if (!extension_settings[MODULE_NAME]) {
 }
 const settings = extension_settings[MODULE_NAME];
 
+// 角色主题绑定（v1.8.0 与「角色主题绑定」扩展合并后的数据位）
+if (!settings.themeBindings || typeof settings.themeBindings !== 'object' || Array.isArray(settings.themeBindings)) {
+    settings.themeBindings = {};
+}
+if (typeof settings.themeAutoApply !== 'boolean') settings.themeAutoApply = true;
+if (typeof settings.themeMigrated !== 'boolean') settings.themeMigrated = false;
+
+// 热更新页（v1.9.0 与「无刷新热更新」插件合并后的数据位）
+if (typeof settings.hotAuto !== 'boolean') settings.hotAuto = false;
+if (typeof settings.hotFav !== 'string') settings.hotFav = '';
+
 // 日/夜切换图标：细线 SVG（不依赖酒馆主题的 Font Awesome 版本，渲染更稳定）
 const NIGHT_ICON_MOON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
 const NIGHT_ICON_SUN = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
+// 主题绑定页用小图标（细线 SVG，不依赖主题的 Font Awesome）
+const NQC_SVG_SEARCH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>';
+const NQC_SVG_REFRESH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>';
+const NQC_SVG_CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5 11-11"/></svg>';
 // 兼容旧数据：缺 nightMode 字段时补默认（日间）
 if (typeof settings.nightMode !== 'boolean') settings.nightMode = false;
 // 配色模式：mono=黑白（默认），theme=跟随当前 CSS 主题强调色
@@ -461,7 +489,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.7.7';
+    var MODULE_VERSION = '1.12.0';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -608,6 +636,9 @@ var nqcArchive = (function(){
     var wbBarSig = '';
     var wbBarBound = false;
     var wbPrefetched = {};
+    // 世界书上下文判定：记录“最近一次手动选中的编辑器世界书”和“最近一次切存档的时间”
+    var wbEditorPick = { world: null, at: 0 };
+    var wbChatSwitchedAt = Date.now();
     var wiMod = null;
     // 注意：上面的动态 import 已先把 Promise 赋给同名变量；这里不能再直接初始化，否则会把已发起的加载覆盖掉。
     var wiModReady = wiModReady || Promise.resolve();
@@ -1138,8 +1169,21 @@ var nqcArchive = (function(){
         item.appendChild(ring);
         item.appendChild(nm);
         if(activeAvatar === c.avatar) item.classList.add('active');
-        item.addEventListener('click', function(){ selectAvatar(c.avatar); });
+
+        /* 点头像：照旧切换/收起该角色的存档列表；列表展开时，头像正下方同步展开
+           这一角色的 Ins 风格资料卡（存档 / 总楼层 / 游玩时长 / 简介 / 存档缩略图）。 */
+        item.addEventListener('click', function(){
+            /* 已经选中但资料卡被 × 收起了：再点头像先把卡片放回来，而不是整块收掉 */
+            if(activeAvatar === c.avatar && !insEl){
+                try{ insOpen(c.avatar); return; }catch(err){ /* 资料卡失败就退回普通切换 */ }
+            }
+            selectAvatar(c.avatar);
+            try{ insSyncWithRail(c.avatar); }catch(err){ /* 资料卡失败不影响存档列表 */ }
+        });
         return item;
+    }
+    function insSyncWithRail(avatar){
+        if(activeAvatar === avatar) insOpen(avatar); else insClear();
     }
     function selectAvatar(avatar){
         activeAvatar = (activeAvatar === avatar) ? null : avatar;
@@ -1994,33 +2038,89 @@ var nqcArchive = (function(){
         var t = String(text || '').trim();
         return !t || t === '--- Pick to Edit ---' || /^---.*---$/.test(t);
     }
+    // 单个 <option> → 世界书名。选项 value 是 world_names 的下标，拿不到时退回选项文本。
+    function optionWorldName(opt){
+        if(!opt) return null;
+        var names = wiMod && Array.isArray(wiMod.world_names) ? wiMod.world_names : null;
+        var raw = String(opt.value == null ? '' : opt.value).trim();
+        var idx = raw === '' ? -1 : Number(raw);
+        if(names && names.length && isFinite(idx) && idx >= 0 && names[idx]) return String(names[idx]);
+        var txt = String(opt.textContent || '').trim();
+        if(worldPlaceholder(txt)) return null;
+        return txt || null;
+    }
     function worldNameFromSelect(sel){
         if(!sel || sel.selectedIndex < 0) return null;
-        var names = wiMod && Array.isArray(wiMod.world_names) ? wiMod.world_names : null;
-        var raw = String(sel.value || '').trim();
-        var idx = raw === '' ? -1 : Number(raw);
-        if(names && names.length && isFinite(idx) && idx >= 0 && names[idx]) return names[idx];
         var opt = sel.options && sel.options[sel.selectedIndex];
-        var txt = opt ? String(opt.textContent || '').trim() : '';
-        if(worldPlaceholder(txt)) return null;
-        return txt;
+        if(opt && !opt.selected) return null;
+        return optionWorldName(opt);
+    }
+    // 世界书编辑器里明确选中的那本（用户正在看/正在改的世界书）
+    function editorWorldName(){
+        var sel = document.getElementById('world_editor_select');
+        if(!sel || sel.selectedIndex < 0) return null;
+        return worldNameFromSelect(sel);
+    }
+    // 当前存档绑定的世界书（聊天级 Chat Lore）
+    function chatBoundWorldName(){
+        try{
+            var c = getContext();
+            var cm = c && c.chatMetadata;
+            var w = cm ? cm.world_info : null;
+            if(typeof w === 'string' && w.trim()){
+                var name = w.trim();
+                if(!worldPlaceholder(name)) return name;
+            }
+        }catch(e){}
+        return null;
+    }
+    // 角色卡自带的世界书（Character Lore）
+    function characterWorldName(){
+        try{
+            var c = getContext();
+            var ch = c && c.characters ? c.characters[c.characterId] : null;
+            var w = ch && ch.data && ch.data.extensions ? ch.data.extensions.world : null;
+            if(typeof w === 'string' && w.trim() && !worldPlaceholder(w.trim())) return w.trim();
+        }catch(e){}
+        return null;
+    }
+    // 全局“对所有聊天生效”的世界书（#world_info 是多选，可能同时挂着好几本）
+    function globalWorldNames(){
+        var out = [];
+        var sel = document.getElementById('world_info');
+        if(!sel || !sel.options) return out;
+        for(var i=0;i<sel.options.length;i++){
+            var o = sel.options[i];
+            if(!o || !o.selected) continue;
+            var n = optionWorldName(o);
+            if(n && out.indexOf(n) < 0) out.push(n);
+        }
+        return out;
+    }
+    /**
+     * 解析“当前所选的世界书”。
+     * 旧逻辑在编辑器没选中时直接取 #world_info 的第一项 —— 那是「全局世界书」，
+     * 于是新增方案总是落到全局那本上。
+     * 新优先级：本次手动选中的编辑器世界书 > 当前存档绑定 > 角色卡绑定 > 全局唯一一本 > 不猜。
+     */
+    function resolveWorldContext(){
+        var editor = editorWorldName();
+        var chatWorld = chatBoundWorldName();
+        // 编辑器里的选中如果是本次主动选的（晚于最近一次切存档），以它为准；
+        // 否则可能是上一个存档留下的残留，改用当前存档绑定的世界书。
+        if(editor && (!chatWorld || (wbEditorPick.world === editor && wbEditorPick.at >= wbChatSwitchedAt))){
+            return { world: editor, source: 'editor' };
+        }
+        if(chatWorld) return { world: chatWorld, source: 'chat' };
+        if(editor) return { world: editor, source: 'editor' };
+        var charWorld = characterWorldName();
+        if(charWorld) return { world: charWorld, source: 'character' };
+        var globals = globalWorldNames();
+        if(globals.length === 1) return { world: globals[0], source: 'global' };
+        return { world: null, source: globals.length ? 'multi' : 'none' };
     }
     function selectedWorldName(){
-        try{
-            var sel = document.getElementById('world_editor_select');
-            if(sel){
-                var picked = worldNameFromSelect(sel);
-                if(picked) return picked;
-            }
-            // 编辑器下拉还没进入选中态时，退回全局世界书选择框，避免“没动条目就新建不了方案”
-            var global = document.getElementById('world_info');
-            if(global && global.selectedIndex >= 0){
-                var gopt = global.options && global.options[global.selectedIndex];
-                var gtxt = gopt ? String(gopt.textContent || '').trim() : '';
-                if(!worldPlaceholder(gtxt)) return gtxt;
-            }
-            return null;
-        }catch(e){ return null; }
+        try{ return resolveWorldContext().world; }catch(e){ return null; }
     }
     function plansForWorld(world){
         ensureSettings();
@@ -2096,7 +2196,8 @@ var nqcArchive = (function(){
         if(changed){
             if(typeof m.saveWorldInfo === 'function') await m.saveWorldInfo(plan.world, data, true);
             else throw new Error('世界书保存接口不可用');
-            if(selectedWorldName() === plan.world && typeof m.reloadEditor === 'function'){
+            // 只有编辑器此刻正看着这本世界书时才刷新编辑器，避免抢走用户正在看的另一本
+            if(editorWorldName() === plan.world && typeof m.reloadEditor === 'function'){
                 try{ m.reloadEditor(plan.world, true); }catch(e){}
             }
         }
@@ -2124,7 +2225,8 @@ var nqcArchive = (function(){
     function refreshWorldbookBar(force){
         var bar = ensureWorldbookBar();
         if(!bar) return;
-        var world = selectedWorldName();
+        var ctx = resolveWorldContext();
+        var world = ctx.world;
         // 预热：方案条出现时就把条目数据读入缓存，点“新建方案”不再等网络/不再要求先动条目
         if(world && !wbPrefetched[world]){
             wbPrefetched[world] = true;
@@ -2134,7 +2236,7 @@ var nqcArchive = (function(){
         }
         var plans = world ? plansForWorld(world) : [];
         var active = world ? planById(world, worldbookActive[world]) : null;
-        var sig = (world||'') + '|' + (active ? active.id : '') + '|' + plans.map(function(p){
+        var sig = (world||'') + '|' + ctx.source + '|' + (active ? active.id : '') + '|' + plans.map(function(p){
             return (p.id||'') + ':' + (p.name||'') + ':' + (Number(p.updatedAt)||0);
         }).join(';');
         var barHealthy = !!(bar.querySelector('.nqc-wb-head') && bar.querySelector('.nqc-wb-btn.primary'));
@@ -2152,10 +2254,18 @@ var nqcArchive = (function(){
         title.textContent = '世界书方案';
         var sub = document.createElement('div');
         sub.className = 'nqc-wb-sub';
-        if(!world) sub.textContent = '先在上方选择一个世界书，再新建方案';
-        else if(!plans.length) sub.textContent = '还没有方案，新建一个保存当前条目开关';
-        else if(active) sub.textContent = '当前：' + planNameOf(active) + ' · 开 ' + planCounts(active).on + ' / 关 ' + planCounts(active).off;
-        else sub.textContent = '共 ' + plans.length + ' 个方案';
+        if(!world){
+            sub.textContent = ctx.source === 'multi'
+                ? '全局挂着多本世界书，先在下方选一本再新建方案'
+                : '先在上方选择一个世界书，再新建方案';
+        }else{
+            var srcTag = ctx.source === 'chat' ? ' · 当前存档' : (ctx.source === 'character' ? ' · 角色绑定' : '');
+            var infoText;
+            if(!plans.length) infoText = '还没有方案，新建一个保存当前条目开关';
+            else if(active) infoText = '当前：' + planNameOf(active) + ' · 开 ' + planCounts(active).on + ' / 关 ' + planCounts(active).off;
+            else infoText = '共 ' + plans.length + ' 个方案';
+            sub.textContent = world + srcTag + ' · ' + infoText;
+        }
         text.appendChild(title); text.appendChild(sub);
         head.appendChild(text);
 
@@ -2167,7 +2277,7 @@ var nqcArchive = (function(){
         edit.textContent = '编辑';
         edit.disabled = !active;
         edit.addEventListener('click', function(){
-            var w = world || selectedWorldName();
+            var w = selectedWorldName() || world;
             if(!w) return;
             var cur = planById(w, worldbookActive[w]) || active;
             if(cur) openWorldbookPlanModal(w, cur);
@@ -2177,8 +2287,8 @@ var nqcArchive = (function(){
         add.className = 'nqc-wb-btn primary';
         add.textContent = '+ 新建方案';
         add.addEventListener('click', function(){
-            // 不依赖打开面板时是否已经“动过条目”：点击瞬间再解析当前世界书
-            var w = world || selectedWorldName();
+            // 点击瞬间重新解析一次：优先编辑器里选中的那本，其次当前存档绑定的那本
+            var w = selectedWorldName() || world;
             if(!w){ nqcToast('先在上方选择一个世界书'); return; }
             openWorldbookPlanModal(w, null);
         });
@@ -3790,7 +3900,15 @@ var nqcArchive = (function(){
         wbBarBound = true;
         try{
             var sel = document.getElementById('world_editor_select');
-            if(sel) sel.addEventListener('change', function(){ refreshWorldbookBar(false); });
+            if(sel) sel.addEventListener('change', function(){
+                // 用户在世界书编辑器里主动选了哪本：记下时间，之后的“新建方案”以它为准
+                var name = editorWorldName();
+                if(name) wbEditorPick = { world: name, at: Date.now() };
+                refreshWorldbookBar(false);
+            });
+            // 全局“对所有聊天生效”的多选世界书变化时也要重算（它不再是默认目标，只作兜底）
+            var globalSel = document.getElementById('world_info');
+            if(globalSel) globalSel.addEventListener('change', function(){ refreshWorldbookBar(false); });
             var refreshBtn = document.getElementById('world_refresh');
             if(refreshBtn) refreshBtn.addEventListener('click', function(){ setTimeout(function(){ refreshWorldbookBar(false); }, 120); });
             onEvent('WORLDINFO_UPDATED', function(name){
@@ -3884,7 +4002,9 @@ var nqcArchive = (function(){
         title.className = 'nqc-msg-title';
         var base = String(chat.file_name || '').replace(/\.jsonl$/i,'');
         var tsTitle = formatTimestampName(base);
-        title.textContent = tsTitle || base || chat.file_name;
+        // 存档名形如「角色名 - 2026-10-21@21h23m45s」：连字符后插入 word-joiner，
+        // 让时间戳整体换到第二行，而不是被浏览器从中间折成「2026-10-」/「21@21h...」
+        title.textContent = String(tsTitle || base || chat.file_name).replace(/-/g, '-\u2060');
         title.title = chat.file_name;
         top.appendChild(title);
         if(row.classList.contains('nqc-cur')){
@@ -4414,6 +4534,14 @@ var nqcArchive = (function(){
             filterEl.dataset.arcBound = '1';
             filterEl.addEventListener('input', applyFilter);
         }
+        // 存档区标题旁的角色名：点一下看该角色的 Ins 主页
+        if(selNameEl && !selNameEl.dataset.arcBound){
+            selNameEl.dataset.arcBound = '1';
+            selNameEl.title = '查看角色主页';
+            selNameEl.addEventListener('click', function(){
+                if(activeAvatar) insOpen(activeAvatar);
+            });
+        }
         return true;
     }
     function onEvent(type, fn){
@@ -4494,6 +4622,9 @@ var nqcArchive = (function(){
         boundEvents = [];
         timers.forEach(function(id){ clearTimeout(id); });
         timers = [];
+        try{ if(insTickTimer){ clearInterval(insTickTimer); insTickTimer = 0; } }catch(e){}
+        try{ insClear(); }catch(e){}
+        try{ insDirty = 0; saveSettings(); }catch(e){}
         try{ if(chatObserver) chatObserver.disconnect(); }catch(e){}
         chatObserver = null;
         try{ if(typeof __avatarGate!=='undefined' && __avatarGate && __avatarGate.timer){ clearTimeout(__avatarGate.timer); __avatarGate.timer=null; } }catch(e){}
@@ -4532,20 +4663,24 @@ var nqcArchive = (function(){
         // 切换进行中不跟随中间态刷新（否则会先闪一下别的存档的「当前」标记 / 专属头像）
         onEvent('CHAT_CHANGED', function(){
             ensureChatObserver();
+            wbChatSwitchedAt = Date.now();
             if(switching || deleting) return;
             updateCurrentBadges();
             applyAvatarForCurrentChat();
             scheduleWorldbookApply();
             schedulePresetApply();
+            try{ if(wbBarEl) refreshWorldbookBar(false); }catch(e){}
         });
         onEvent('CHARACTER_MESSAGE_RENDERED', onMessageRendered);
         onEvent('MESSAGE_UPDATED', onMessageRendered);
         onEvent('CHAT_LOADED', function(){
             ensureChatObserver();
+            wbChatSwitchedAt = Date.now();
             if(switching || deleting) return;
             applyAvatarForCurrentChat();
             scheduleWorldbookApply();
             schedulePresetApply();
+            try{ if(wbBarEl) refreshWorldbookBar(false); }catch(e){}
         });
 
         applyAvatarForCurrentChat();
@@ -4556,13 +4691,1517 @@ var nqcArchive = (function(){
         [500, 1500, 3500].forEach(function(ms){ arcTimeout(function(){ if(!switching && !deleting) scheduleWorldbookApply(); }, ms); });
         [700, 1800, 3800].forEach(function(ms){ arcTimeout(function(){ if(!switching && !deleting) schedulePresetApply(); }, ms); });
         ensureChatObserver();
+        insWatchActivity();
         window.__nqcArchiveMod = mod;
         try{ console.log('[nqc-arc] 聊天存档管理器已并入快捷指令面板 v'+MODULE_VERSION); }catch(e){}
     }
 
-    var mod = { init:init, destroy:destroy, onPanelOpen:onPanelOpen, dismissConfirm:dismissConfirm, scheduleWorldbookApply:scheduleWorldbookApply };
+    /* ==========================================================
+       角色资料卡（Ins 风格，内联在存档栏头像正下方）
+       入口：点存档栏头像（列表展开时同步展开资料卡）；顶部头像 / 存档区角色名亦可
+       内容：存档数 · 总楼层 · 游玩时长 + 简介 + 最近活跃 + 存档缩略条
+       纯展示层：不另起浮层，不改动存档列表与加载逻辑，点缩略图时复用 loadChat
+       ========================================================== */
+    var INS_SEED_SEC_PER_FLOOR = 40; // 历史时长估算：每楼约 40 秒，只在首次打开时折算一次
+    var INS_TICK_MS = 20000;         // 活跃计时粒度
+    var INS_IDLE_GAP = 180000;       // 3 分钟无任何输入视为挂机，不再计时
+    var insEl = null, insAvatar = null, insData = null, insBusy = false;
+    var insTickTimer = 0, insLastInput = Date.now(), insDirty = 0, insWatchBound = false;
+
+    var INS_ICON_BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4.5 7.6 12 15 19.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    var INS_ICON_CLOSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 6.4 17.6 17.6M17.6 6.4 6.4 17.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+    var INS_ICON_REFRESH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>';
+    var INS_ICON_VERIFY = '<svg class="nqc-ip-verify" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.2"/><path class="tick" d="M8.1 12.2l2.7 2.6 5.1-5.5"/></svg>';
+    var INS_ICON_PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.4h10v17.2l-5-3.7-5 3.7z"/></svg>';
+    var INS_ICON_FAV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.4l2.7 5.8 6.3.9-4.6 4.4 1.1 6.3-5.5-3-5.5 3 1.1-6.3L3 10.1l6.3-.9z"/></svg>';
+
+    function insCurrentAvatar(){
+        var c = getContext();
+        if(!c) return null;
+        var chars = c.characters || [];
+        var idx = Number(c.characterId);
+        var ch = Number.isInteger(idx) ? chars[idx] : null;
+        return (ch && ch.avatar) ? ch.avatar : null;
+    }
+    function insCharOf(avatar){
+        var c = getContext();
+        var chars = (c && c.characters) || [];
+        for(var i=0;i<chars.length;i++){ if(chars[i] && chars[i].avatar === avatar) return chars[i]; }
+        return null;
+    }
+    function insPlayMap(){
+        var s = getSettings();
+        if(!s) return {};
+        if(!s.playtime || typeof s.playtime !== 'object') s.playtime = {};
+        return s.playtime;
+    }
+    function insSecondsOf(avatar, floors){
+        var map = insPlayMap();
+        var rec = map[avatar];
+        if(!rec || typeof rec !== 'object'){
+            rec = { t: Math.max(0, Math.round((Number(floors) || 0) * INS_SEED_SEC_PER_FLOOR)), est: 1 };
+            map[avatar] = rec;
+            saveSettings();
+        }
+        var t = Number(rec.t);
+        return Number.isFinite(t) ? Math.max(0, t) : 0;
+    }
+    function insAddSeconds(avatar, sec){
+        if(!avatar || !(sec > 0)) return;
+        var map = insPlayMap();
+        var rec = map[avatar];
+        if(!rec || typeof rec !== 'object'){ rec = { t: 0 }; map[avatar] = rec; }
+        rec.t = (Number(rec.t) || 0) + sec;
+        rec.up = Date.now();
+        insDirty++;
+        if(insDirty >= 3){ insDirty = 0; saveSettings(); }
+    }
+    /* 只在「窗口可见 + 有焦点 + 3 分钟内有过输入 + 面板收起 + 主页收起 + 有打开的聊天」时计时，
+       挂机与翻面板都不计入，避免时长虚高 */
+    function insTick(){
+        try{
+            if(document.visibilityState && document.visibilityState !== 'visible') return;
+            if(typeof document.hasFocus === 'function' && !document.hasFocus()) return;
+            if(Date.now() - insLastInput > INS_IDLE_GAP) return;
+            if(isOpen) return;
+            if(insEl) return;
+            var c = getContext();
+            if(!c || !c.chatId) return;
+            var chars = c.characters || [];
+            var idx = Number(c.characterId);
+            var ch = Number.isInteger(idx) ? chars[idx] : null;
+            if(!ch || !ch.avatar) return;
+            insAddSeconds(ch.avatar, INS_TICK_MS / 1000);
+        }catch(e){ /* 计时失败不影响任何功能 */ }
+    }
+    function insWatchActivity(){
+        if(insWatchBound) return;
+        insWatchBound = true;
+        var mark = function(){ insLastInput = Date.now(); };
+        ['pointerdown', 'keydown', 'wheel', 'touchstart', 'mousemove', 'scroll'].forEach(function(ev){
+            document.addEventListener(ev, mark, { passive: true, capture: true });
+        });
+        document.addEventListener('visibilitychange', function(){
+            if(document.visibilityState === 'hidden'){ insDirty = 0; saveSettings(); }
+        });
+        window.addEventListener('pagehide', function(){ saveSettings(); });
+        if(insTickTimer) clearInterval(insTickTimer);
+        insTickTimer = setInterval(insTick, INS_TICK_MS);
+    }
+    function insFmtNum(n){
+        var v = Number(n) || 0;
+        try{ return v.toLocaleString('en-US'); }catch(e){ return String(v); }
+    }
+    function insFmtDur(sec){
+        sec = Math.max(0, Math.round(Number(sec) || 0));
+        if(sec < 60) return sec > 0 ? '1m' : '0m';
+        var h = Math.floor(sec / 3600);
+        var m = Math.round((sec % 3600) / 60);
+        if(m === 60){ h += 1; m = 0; }
+        if(h >= 1000) return insFmtNum(h) + 'h';
+        if(h >= 1) return h + 'h' + (m ? (' ' + m + 'm') : '');
+        return Math.max(1, m) + 'm';
+    }
+    function insFmtDay(ms){
+        if(!ms) return '';
+        var d = new Date(ms);
+        var p = function(n){ return String(n).padStart(2, '0'); };
+        return p(d.getMonth() + 1) + '-' + p(d.getDate());
+    }
+    function insHandleOf(ch){
+        var avatar = ch && ch.avatar;
+        /* 1) 用户自己改过的 ID 最优先（点 @handle 即可编辑，存本地） */
+        var s = getSettings();
+        var map = (s && s.handles && typeof s.handles === 'object') ? s.handles : null;
+        if(map && avatar && map[avatar]) return '@' + String(map[avatar]);
+        var name = String((ch && ch.name) || '');
+        /* 2) 英文名转成 ins 风格 slug：Connor wayne → connorwayne */
+        var slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '');
+        /* 3) 中文名不做音译，直接用原名（去掉空白与标点），不再退化成一堆 role2 */
+        if(!slug) slug = name.replace(/[\s·・.,，。、'"“”‘’()（）\[\]【】<>《》\-_/\\|:：;；!?！？#@*~`]+/g, '').slice(0, 16);
+        /* 4) 真·无名角色才用 roleN 兜底 */
+        if(!slug){
+            var idx = findCharIndex(avatar);
+            slug = 'role' + (idx >= 0 ? (idx + 1) : '');
+        }
+        return '@' + slug;
+    }
+
+    function insDataOf(avatar, force){
+        var chats = force ? null : chatsCache[avatar];
+        if(chats) return Promise.resolve(insSum(avatar, chats));
+        return fetchCharacterChats(avatar).then(function(list){
+            if(list === null) return { avatar: avatar, chats: [], saves: 0, floors: 0, last: 0, err: true };
+            var sorted = sortChats(list, avatar);
+            chatsCache[avatar] = sorted;
+            if(counts[avatar] !== sorted.length){
+                counts[avatar] = sorted.length;
+                try{ updateCharBadge(avatar, sorted.length); }catch(e){}
+            }
+            return insSum(avatar, sorted);
+        });
+    }
+    function insSum(avatar, chats){
+        var floors = 0, last = 0;
+        for(var i=0;i<chats.length;i++){
+            var it = chats[i] || {};
+            var n = Number(it.chat_items);
+            if(Number.isFinite(n) && n > 0) floors += n;
+            var t = toMs(it.last_mes);
+            if(t > last) last = t;
+        }
+        return { avatar: avatar, chats: chats, saves: chats.length, floors: floors, last: last, err: false };
+    }
+
+    function insClear(){
+        document.removeEventListener('keydown', insOnKey, true);
+        if(insEl && insEl.parentNode){ try{ insEl.parentNode.removeChild(insEl); }catch(e){} }
+        insEl = null; insAvatar = null; insData = null; insBusy = false;
+        try{
+            var arc = document.getElementById('nqc-arc');
+            if(arc) arc.classList.remove('has-ip');
+        }catch(e){}
+    }
+    function insOnKey(e){
+        if(e.key === 'Escape'){
+            if(!insEl) return;
+            e.preventDefault();
+            e.stopPropagation();
+            insClear();
+        }
+    }
+    function insSkeleton(){
+        return '' +
+            '<div class="nqc-ip-hero">' +
+                '<span class="nqc-ip-ring"><img class="nqc-ip-av" alt=""></span>' +
+                '<div class="nqc-ip-stats">' +
+                    '<div class="nqc-ip-stat"><b data-k="saves">–</b><span>存档</span></div>' +
+                    '<div class="nqc-ip-stat"><b data-k="floors">–</b><span>楼层</span></div>' +
+                    '<div class="nqc-ip-stat"><b data-k="time">–</b><span>时长</span></div>' +
+                '</div>' +
+            '</div>' +
+            '<div class="nqc-ip-head">' +
+                '<div class="nqc-ip-id">' +
+                    '<span class="nqc-ip-name"></span>' +
+                    '<span class="nqc-ip-sub"><span class="nqc-ip-hd" role="button" tabindex="0" title="点击修改这个角色的 ID"></span>' + INS_ICON_VERIFY + '</span>' +
+                '</div>' +
+                '<button type="button" class="nqc-ip-ico nqc-ip-rf" aria-label="刷新">' + INS_ICON_REFRESH + '</button>' +
+                '<button type="button" class="nqc-ip-ico nqc-ip-x" aria-label="收起">' + INS_ICON_CLOSE + '</button>' +
+            '</div>' +
+            '<div class="nqc-ip-meta"></div>' +
+            '<div class="nqc-ip-acts">' +
+                '<button type="button" class="nqc-ip-btn is-primary" data-act="latest">继续聊天</button>' +
+                '<button type="button" class="nqc-ip-btn" data-act="list">存档列表</button>' +
+            '</div>' +
+            '<div class="nqc-ip-foot">时长含历史估算，之后按真实活跃累计 · 数据只存本地</div>';
+    }
+    /* 资料卡固定插在存档面板里、角色头像横条的正下方，不另起浮层；
+       切换角色时原地换内容，再次点同一个头像（列表收起）时一起收起 */
+    function insOpen(avatar){
+        var target = avatar || insCurrentAvatar();
+        if(!target || !insCharOf(target)) return;
+        if(insEl && insAvatar === target){
+            /* 已经打开同一个人：只把它滚进视野，不重建 DOM */
+            try{ insEl.scrollIntoView({ block: 'nearest' }); }catch(e){}
+            return;
+        }
+        var host = document.getElementById('nqc-arc-panel');
+        if(!host) return;
+        insClear();
+        var card = document.createElement('div');
+        card.className = 'nqc-ip';
+        card.id = 'nqc-ip';
+        card.setAttribute('role', 'region');
+        card.setAttribute('aria-label', '角色资料');
+        card.innerHTML = insSkeleton();
+        var list = host.querySelector('#nqc-arc-list');
+        if(list && list.parentNode === host) host.insertBefore(card, list);
+        else host.appendChild(card);
+
+        insEl = card;
+        insAvatar = target;
+
+        var xBtn = card.querySelector('.nqc-ip-x');
+        if(xBtn) xBtn.addEventListener('click', function(e){ e.stopPropagation(); insClear(); });
+        var rfBtn = card.querySelector('.nqc-ip-rf');
+        if(rfBtn) rfBtn.addEventListener('click', function(e){
+            e.stopPropagation();
+            if(!insAvatar || insBusy) return;
+            insFill(insAvatar, true);
+        });
+        var latest = card.querySelector('[data-act="latest"]');
+        if(latest) latest.addEventListener('click', function(e){ e.stopPropagation(); insGoLatest(); });
+        var listBtn = card.querySelector('[data-act="list"]');
+        if(listBtn) listBtn.addEventListener('click', function(e){ e.stopPropagation(); insGoList(); });
+        var av = card.querySelector('.nqc-ip-av');
+        if(av) av.addEventListener('error', function(){ av.src = '/img/user-default.png'; });
+        insBindHandle(card);
+
+        var arc = document.getElementById('nqc-arc');
+        if(arc) arc.classList.add('has-ip');
+        /* 从顶部头像进入时存档区可能还是收起的：顺手把这一角色的存档区展开，
+           否则卡片会被 display:none 的容器藏住 */
+        if(activeAvatar !== target){
+            activeAvatar = target;
+            try{ updateRailActive(); }catch(e){}
+            try{ syncPanel(); }catch(e){}
+        }
+        document.addEventListener('keydown', insOnKey, true);
+        requestAnimationFrame(function(){ if(insEl === card) card.classList.add('is-show'); });
+        try{ card.scrollIntoView({ block: 'nearest' }); }catch(e){}
+        insFill(target, false);
+    }
+    function insFill(avatar, force){
+        var card = insEl;
+        if(!card || insAvatar !== avatar) return;
+        var ch = insCharOf(avatar);
+        if(!ch) return;
+
+        var nameEl = card.querySelector('.nqc-ip-name');
+        var hdEl = card.querySelector('.nqc-ip-hd');
+        var avEl = card.querySelector('.nqc-ip-av');
+        if(nameEl) nameEl.textContent = ch.name || String(avatar).replace(/\.png$/i, '');
+        if(hdEl) hdEl.textContent = insHandleOf(ch);
+        if(avEl && !avEl.getAttribute('src')) avEl.src = defaultAvatarUrl(avatar);
+
+        /* 读取中：数字轻微呼吸，已缓存的存档数先顶上，避免看起来像坏掉 */
+        var statsEl = card.querySelector('.nqc-ip-stats');
+        var metaEl = card.querySelector('.nqc-ip-meta');
+        if(statsEl) statsEl.classList.add('is-loading');
+        if(metaEl) metaEl.textContent = '正在读取存档…';
+        var pre = Number(counts[avatar]);
+        if(Number.isFinite(pre) && pre > 0){
+            var preEl = card.querySelector('[data-k="saves"]');
+            if(preEl) preEl.textContent = insFmtNum(pre);
+        }
+
+        insBusy = true;
+        insDataOf(avatar, force).then(function(data){
+            if(!insEl || insAvatar !== avatar) return;
+            insBusy = false;
+            insData = data;
+            if(statsEl) statsEl.classList.remove('is-loading');
+            card.querySelector('[data-k="saves"]').textContent = insFmtNum(data.saves);
+            card.querySelector('[data-k="floors"]').textContent = insFmtNum(data.floors);
+            card.querySelector('[data-k="time"]').textContent = insFmtDur(insSecondsOf(avatar, data.floors));
+            if(metaEl) metaEl.textContent = data.err
+                ? '存档读取失败 · 点右上角 ↻ 重试'
+                : (data.last ? ('最近活跃 ' + (formatDateTime(data.last) || insFmtDay(data.last))) : '还没有开始这段故事');
+        }).catch(function(){
+            if(!insEl || insAvatar !== avatar) return;
+            insBusy = false;
+            if(statsEl) statsEl.classList.remove('is-loading');
+        });
+    }
+    /* ID 编辑：点 @handle 就地变输入框，回车/失焦保存，Esc 取消，存在本地设置里 */
+    function insBindHandle(card){
+        var hd = card.querySelector('.nqc-ip-hd');
+        if(!hd) return;
+        hd.addEventListener('click', function(e){ e.stopPropagation(); insEditHandle(); });
+        hd.addEventListener('keydown', function(e){
+            if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); e.stopPropagation(); insEditHandle(); }
+        });
+    }
+    function insEditHandle(){
+        var card = insEl;
+        if(!card || !insAvatar) return;
+        var hd = card.querySelector('.nqc-ip-hd');
+        if(!hd || hd.dataset.editing === '1') return;
+        var avatar = insAvatar;
+        var s = getSettings();
+        var map = (s && s.handles && typeof s.handles === 'object') ? s.handles : {};
+        var cur = String(map[avatar] || hd.textContent || '').replace(/^@/, '');
+
+        hd.dataset.editing = '1';
+        hd.classList.add('is-editing');
+        hd.textContent = '@';
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'nqc-ip-hd-in';
+        input.value = cur;
+        input.maxLength = 24;
+        input.setAttribute('aria-label', '编辑角色 ID');
+        input.setAttribute('spellcheck', 'false');
+        hd.appendChild(input);
+
+        var finished = false;
+        var close = function(save){
+            if(finished) return;
+            finished = true;
+            var val = '';
+            if(save) val = String(input.value || '').replace(/^@+/, '').replace(/\s+/g, '').slice(0, 24);
+            if(save){
+                var st = getSettings();
+                if(!st.handles || typeof st.handles !== 'object') st.handles = {};
+                if(val) st.handles[avatar] = val;
+                else delete st.handles[avatar];
+                saveSettings();
+            }
+            hd.dataset.editing = '0';
+            hd.classList.remove('is-editing');
+            var ch = insCharOf(avatar);
+            hd.textContent = ch ? insHandleOf(ch) : '@';
+            try{ if(!save) hd.focus(); }catch(e){}
+        };
+
+        input.addEventListener('keydown', function(e){
+            e.stopPropagation();
+            if(e.key === 'Enter'){ e.preventDefault(); close(true); }
+            else if(e.key === 'Escape'){ e.preventDefault(); close(false); }
+        });
+        input.addEventListener('keyup', function(e){ e.stopPropagation(); });
+        input.addEventListener('keypress', function(e){ e.stopPropagation(); });
+        input.addEventListener('click', function(e){ e.stopPropagation(); });
+        input.addEventListener('blur', function(){ close(true); });
+        try{ input.focus(); input.select(); }catch(e){}
+    }
+    function insGoLatest(){
+        var avatar = insAvatar, data = insData;
+        if(!data || !data.chats || !data.chats.length){ nqcToast('该角色还没有存档'); return; }
+        var file = data.chats[0].file_name;
+        insClear();
+        loadChat(avatar, file, null, null);
+    }
+    function insGoList(){
+        var target = insAvatar;
+        insClear();
+        if(!target) return;
+        try{
+            var item = railEl && railEl.querySelector('.nqc-rail[data-avatar="' + CSS.escape(target) + '"]');
+            if(item && item.scrollIntoView) item.scrollIntoView({ block: 'nearest', inline: 'center' });
+        }catch(e){}
+    }
+    var mod = { init:init, destroy:destroy, onPanelOpen:onPanelOpen, dismissConfirm:dismissConfirm, scheduleWorldbookApply:scheduleWorldbookApply, openProfile:insOpen, closeProfile:insClear };
     return mod;
 })();
+
+// ========== 角色主题绑定（v1.8.0 自「角色主题绑定」扩展迁入） ==========
+/* 原扩展在「扩展设置」页的独立面板已移除，功能整体在这一个插件里：
+   - 面板第 3 页「主题绑定」：当前角色卡片 / 自动应用开关 / 角色搜索 / 角色主题列表；
+   - 点角色 → 主题选择弹窗（不绑定 / 任选主题），绑定后按原逻辑在角色切换时自动套用；
+   - 旧数据 extension_settings['character-theme-binder'].bindings 首次加载自动迁移；
+   - 启动阶段零请求：主题列表只在第一次打开主题页/弹窗时读取，之后走内存缓存；
+   - 切角色去重 + 150ms 防抖，重复事件不会反复重载主题；列表 DocumentFragment +
+     事件委托，角色再多也不逐行挂监听。 */
+const NQC_THEME_FETCH_TIMEOUT = 3000;
+
+let nqcThemeView = null;
+let nqcThemeListEl = null;
+let nqcThemeFilterEl = null;
+let nqcThemeHeroAv = null;
+let nqcThemeHeroNm = null;
+let nqcThemeHeroSub = null;
+let nqcThemeAutoEl = null;
+let nqcThemePickerEl = null;
+let nqcThemePickerClose = null;
+let nqcThemeNames = [];
+let nqcThemeFetching = null;
+let nqcThemeSelectCache = null;
+let nqcThemeLastApplied = null;
+let nqcThemeApplyTimer = null;
+let nqcThemePageTimer = null;
+let nqcThemeFilterTimer = null;
+let nqcThemeListeners = [];
+let nqcThemeHighlightChar = null;
+let nqcThemeCharCache = null;
+
+function nqcThemeSelect() {
+    if (nqcThemeSelectCache && nqcThemeSelectCache.isConnected) return nqcThemeSelectCache;
+    nqcThemeSelectCache = document.getElementById('themes');
+    return nqcThemeSelectCache;
+}
+
+function nqcInvalidateThemeCharCache() {
+    nqcThemeCharCache = null;
+}
+
+function nqcCurrentCharName() {
+    if (nqcThemeCharCache !== null) return nqcThemeCharCache;
+    const c = nqcGetContext();
+    nqcThemeCharCache = (c && c.name2) || '';
+    return nqcThemeCharCache;
+}
+
+function nqcThemeCharEntries() {
+    const c = nqcGetContext();
+    const chars = (c && c.characters) || [];
+    if (!Array.isArray(chars)) return [];
+    return chars.map((ch) => (ch && ch.name ? { name: ch.name, avatar: ch.avatar || '' } : null)).filter(Boolean);
+}
+
+function nqcThemeCharByName(name) {
+    if (!name) return null;
+    const chars = nqcThemeCharEntries();
+    for (let i = 0; i < chars.length; i++) {
+        if (chars[i].name === name) return chars[i];
+    }
+    return null;
+}
+
+function nqcMonogram(text) {
+    const s = String(text || '').trim();
+    if (!s) return '·';
+    return Array.from(s)[0].toUpperCase();
+}
+
+// 主题列表：优先取酒馆原生下拉框（内置 + 用户主题都在里面，零请求）；
+// 只有下拉框还没填好（极早期）才退回去读主题文件，保证弹窗不空着。
+function nqcFetchThemeList(force) {
+    if (!force && nqcThemeNames.length) return Promise.resolve(nqcThemeNames);
+    if (nqcThemeFetching) return nqcThemeFetching;
+
+    nqcThemeFetching = (async () => {
+        const names = new Set();
+
+        try {
+            const sel = nqcThemeSelect();
+            if (sel) Array.from(sel.options).forEach((opt) => { if (opt.value) names.add(opt.value); });
+        } catch (e) { /* 忽略 */ }
+
+        if (!names.size) {
+            try {
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), NQC_THEME_FETCH_TIMEOUT);
+                let res = null;
+                try {
+                    res = await fetch('/api/files/list?dir=themes', { signal: ctrl.signal });
+                } finally {
+                    clearTimeout(timer);
+                }
+                if (res && res.ok) {
+                    const data = await res.json();
+                    const files = Array.isArray(data) ? data : (data.files || data.items || []);
+                    files.forEach((f) => {
+                        const raw = typeof f === 'string' ? f : (f && (f.name || f.file_name));
+                        if (typeof raw !== 'string') return;
+                        const base = raw.replace(/^.*[\\/]/, '').replace(/\.(css|json)$/i, '');
+                        if (base) names.add(base);
+                    });
+                }
+            } catch (e) {
+                console.warn('[nqc-theme] 读取用户主题文件失败', e);
+            }
+        }
+
+        nqcThemeNames = Array.from(names).sort((a, b) => a.localeCompare(b, 'zh-Hans-CN', { numeric: true, sensitivity: 'base' }));
+        return nqcThemeNames;
+    })().finally(() => { nqcThemeFetching = null; });
+
+    return nqcThemeFetching;
+}
+
+function nqcThemeBindingOf(charName) {
+    if (!charName) return '';
+    const v = settings.themeBindings[charName];
+    return typeof v === 'string' ? v : '';
+}
+
+function nqcBindTheme(charName, themeName) {
+    if (!charName) return;
+    if (themeName) settings.themeBindings[charName] = themeName;
+    else delete settings.themeBindings[charName];
+    saveSettingsDebounced();
+}
+
+// 应用主题：走酒馆原生 #themes 下拉的 change，保留原有保存/适配逻辑
+function nqcApplyTheme(themeName) {
+    if (!themeName) return false;
+    const select = nqcThemeSelect();
+    if (!select) {
+        console.warn('[nqc-theme] 未找到主题下拉框 #themes');
+        return false;
+    }
+    if (!Array.from(select.options).some((opt) => opt.value === themeName)) {
+        console.warn(`[nqc-theme] 主题 "${themeName}" 不在列表中`);
+        return false;
+    }
+    // 已是目标主题：不重复触发（切回同一角色时这是最大的卡顿来源）
+    if (select.value === themeName) {
+        nqcThemeLastApplied = themeName;
+        return true;
+    }
+    // 已应用过同一主题：原生 change 已生效，不再重复读 CSS / 写变量 / 存档
+    if (themeName === nqcThemeLastApplied) return true;
+
+    try {
+        select.value = themeName;
+        const jq = (typeof window.jQuery === 'function') ? window.jQuery : null;
+        if (jq) jq(select).trigger('change');
+        else select.dispatchEvent(new Event('change', { bubbles: true }));
+        nqcThemeLastApplied = themeName;
+        return true;
+    } catch (e) {
+        console.warn('[nqc-theme] 应用主题失败', e);
+        return false;
+    }
+}
+
+function nqcScheduleThemeApply() {
+    if (nqcThemeApplyTimer) clearTimeout(nqcThemeApplyTimer);
+    nqcThemeApplyTimer = setTimeout(() => {
+        nqcThemeApplyTimer = null;
+        if (!settings.themeAutoApply) return;
+        const charName = nqcCurrentCharName();
+        if (!charName) return;
+        const bound = nqcThemeBindingOf(charName);
+        if (bound) nqcApplyTheme(bound);
+    }, 150);
+}
+
+function nqcOnThemeChatChanged() {
+    nqcInvalidateThemeCharCache();
+    nqcScheduleThemeApply();
+    if (!isOpen) return; // 面板关着不重排主题列表
+    if (nqcThemePageTimer) clearTimeout(nqcThemePageTimer);
+    nqcThemePageTimer = setTimeout(() => {
+        nqcThemePageTimer = null;
+        if (isOpen && activePage === 3) nqcRenderThemeView();
+    }, 150);
+}
+
+// 每条消息渲染都触发：仅在面板打开且「当前角色」真的变化时才重建列表（平时零开销）
+function nqcUpdateThemeHighlight() {
+    if (!isOpen || !nqcThemeView || !nqcThemeView.classList.contains('show')) return;
+    const current = nqcCurrentCharName();
+    if (current === nqcThemeHighlightChar) return;
+    nqcRenderThemeView();
+}
+
+function nqcOnThemeCharListLoaded() {
+    nqcInvalidateThemeCharCache();
+    if (!isOpen) return;
+    if (nqcThemePageTimer) clearTimeout(nqcThemePageTimer);
+    nqcThemePageTimer = setTimeout(() => {
+        nqcThemePageTimer = null;
+        if (isOpen && activePage === 3) nqcRenderThemeView();
+    }, 150);
+}
+
+function nqcUpdateThemeAutoBtn() {
+    if (!nqcThemeAutoEl) return;
+    const on = !!settings.themeAutoApply;
+    nqcThemeAutoEl.classList.toggle('on', on);
+    nqcThemeAutoEl.setAttribute('aria-checked', on ? 'true' : 'false');
+    nqcThemeAutoEl.title = on ? '已开启：切换角色时自动应用绑定主题' : '已关闭：只记录绑定，不自动切换主题';
+}
+
+function nqcToggleThemeAuto() {
+    settings.themeAutoApply = !settings.themeAutoApply;
+    saveSettingsDebounced();
+    nqcUpdateThemeAutoBtn();
+    nqcUpdateThemeHero();
+    if (settings.themeAutoApply) {
+        const charName = nqcCurrentCharName();
+        const bound = nqcThemeBindingOf(charName);
+        if (bound && nqcApplyTheme(bound)) nqcToast('已开启，并应用「' + bound + '」');
+        else nqcToast('已开启自动应用主题');
+    } else {
+        nqcToast('已关闭自动应用主题');
+    }
+}
+
+function nqcUpdateThemeHero() {
+    if (!nqcThemeHeroNm) return;
+    const name = nqcCurrentCharName();
+    const bound = nqcThemeBindingOf(name);
+    nqcThemeHeroNm.textContent = name || '未选择角色';
+
+    if (nqcThemeHeroSub) {
+        if (!name) nqcThemeHeroSub.textContent = '开始聊天后，这里显示当前角色';
+        else if (!settings.themeAutoApply) nqcThemeHeroSub.textContent = bound ? ('自动应用已关闭 · 已绑定 ' + bound) : '自动应用已关闭';
+        else nqcThemeHeroSub.textContent = bound ? ('当前主题 · ' + bound) : '切换角色时自动套用绑定主题';
+    }
+
+    if (!nqcThemeHeroAv) return;
+    const c = nqcGetContext();
+    const ch = nqcThemeCharByName(name);
+    let src = '';
+    if (ch && ch.avatar) {
+        try {
+            src = (c && c.getThumbnailUrl ? c.getThumbnailUrl('avatar', ch.avatar) : '') || ('/characters/' + encodeURIComponent(ch.avatar));
+        } catch (e) {
+            src = '/characters/' + encodeURIComponent(ch.avatar);
+        }
+    }
+    if (!src) {
+        nqcThemeHeroAv.style.display = 'none';
+        return;
+    }
+    nqcThemeHeroAv.style.display = '';
+    if (nqcThemeHeroAv.dataset.src !== src) {
+        nqcThemeHeroAv.dataset.src = src;
+        nqcThemeHeroAv.src = src;
+    }
+}
+
+function nqcBuildThemeRow(charName, bound) {
+    const current = nqcCurrentCharName();
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'nqc-theme-row' + (charName === current ? ' is-cur' : '');
+    row.dataset.char = charName;
+
+    const mono = document.createElement('span');
+    mono.className = 'nqc-theme-row-mono';
+    mono.textContent = nqcMonogram(charName);
+
+    const txt = document.createElement('span');
+    txt.className = 'nqc-theme-row-txt';
+
+    const nm = document.createElement('span');
+    nm.className = 'nqc-theme-row-nm';
+    const nmText = document.createElement('span');
+    nmText.className = 'nqc-theme-row-nmtext';
+    nmText.textContent = charName;
+    nm.appendChild(nmText);
+    if (charName === current) {
+        const tag = document.createElement('span');
+        tag.className = 'nqc-theme-cur-tag';
+        tag.textContent = '当前';
+        nm.appendChild(tag);
+    }
+
+    const sub = document.createElement('span');
+    sub.className = 'nqc-theme-row-sub' + (bound ? '' : ' is-empty');
+    sub.textContent = bound || '未绑定主题';
+
+    txt.appendChild(nm);
+    txt.appendChild(sub);
+    row.appendChild(mono);
+    row.appendChild(txt);
+
+    if (bound) {
+        const dot = document.createElement('span');
+        dot.className = 'nqc-theme-row-dot';
+        row.appendChild(dot);
+    }
+    return row;
+}
+
+function nqcRenderThemeView() {
+    if (!nqcThemeView || !nqcThemeListEl) return;
+    nqcUpdateThemeHero();
+
+    const filter = (nqcThemeFilterEl && nqcThemeFilterEl.value || '').trim().toLowerCase();
+    const chars = nqcThemeCharEntries();
+    const frag = document.createDocumentFragment();
+    let shown = 0;
+
+    for (const ch of chars) {
+        const bound = nqcThemeBindingOf(ch.name);
+        if (filter && (ch.name + ' ' + bound).toLowerCase().indexOf(filter) === -1) continue;
+        frag.appendChild(nqcBuildThemeRow(ch.name, bound));
+        shown++;
+    }
+
+    nqcThemeListEl.innerHTML = '';
+    if (!shown) {
+        const empty = document.createElement('div');
+        empty.className = 'nqc-theme-empty';
+        empty.textContent = chars.length ? '没有匹配的角色' : '未找到角色卡，请先导入角色';
+        nqcThemeListEl.appendChild(empty);
+    } else {
+        nqcThemeListEl.appendChild(frag);
+    }
+    nqcThemeHighlightChar = nqcCurrentCharName();
+}
+
+/* ============================================================
+   热更新页（v1.9.0：原独立插件「无刷新热更新」并入）
+   只走酒馆公开接口，不改核心代码：
+     1) 扩展入口是 <script type="module">，浏览器按 URL 缓存模块实例，
+        import(url + '?v=时间戳') 就能重新下载并执行一份新的；
+     2) manifest 声明了 hooks.activate / hooks.disable 时，先 import 新模块，
+        再 import 原 URL（命中缓存 = 拿到正在跑的那一份）调 disable 卸妆，
+        最后让新实例 activate 上岗 —— 旧面板/旧监听/旧定时器全部回收，不叠加；
+     3) 样式单独换 <link>：新样式加载完再移除旧的，不闪白，也不重建任何 DOM。
+   分级：full（JS+CSS 都能热更）/ css（仅样式）/ none（只能整页刷新）
+   ============================================================ */
+const NQR_POLL_MS = 3000;
+const NQR_MANIFEST_TTL = 5000;
+const nqrManifestCache = new Map();
+const nqrState = {
+    loaded: false,
+    loading: false,
+    busy: false,
+    rows: [],
+    filter: '',
+    timer: 0,
+    baselines: Object.create(null),
+    pending: '',
+    lastTypeAt: 0,
+};
+let nqcHotView = null;
+let nqcHotListEl = null;
+let nqcHotFilterEl = null;
+let nqcHotAutoEl = null;
+let nqcHotTipEl = null;
+let nqcHotTypeHandler = null;
+
+function nqrAbs(path) {
+    try { return new URL(path, location.origin).href; } catch (e) { return path; }
+}
+
+function nqrEl(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+}
+
+// 页脚状态条：不弹全局 toast，避免打扰对话
+function nqrTip(text, tone) {
+    if (!nqcHotTipEl) return;
+    nqcHotTipEl.textContent = String(text);
+    nqcHotTipEl.classList.remove('is-ok', 'is-bad');
+    if (tone === 'ok') nqcHotTipEl.classList.add('is-ok');
+    else if (tone === 'bad') nqcHotTipEl.classList.add('is-bad');
+}
+
+async function nqrGetManifest(name, force) {
+    const now = Date.now();
+    const hit = nqrManifestCache.get(name);
+    if (!force && hit && now - hit.at < NQR_MANIFEST_TTL) return hit.data;
+    let data = null;
+    try {
+        const res = await fetch('/scripts/extensions/' + name + '/manifest.json?t=' + now, { cache: 'no-store' });
+        if (res.ok) data = await res.json();
+    } catch (e) { data = null; }
+    nqrManifestCache.set(name, { at: now, data: data });
+    return data;
+}
+
+function nqrGradeOf(manifest) {
+    if (!manifest) return 'none';
+    // nico2 / nicophone 的 js 是数组（多入口），按字符串判会误伤，直接当不可热更处理
+    if (typeof manifest.js !== 'string' || !manifest.js) return manifest.css ? 'css' : 'none';
+    const hooks = manifest.hooks || {};
+    const canActivate = typeof hooks.activate === 'string' && hooks.activate;
+    const canDisable = typeof hooks.disable === 'string' && hooks.disable;
+    return (canActivate && canDisable) ? 'full' : (manifest.css ? 'css' : 'none');
+}
+
+async function nqrDiscover() {
+    let list = [];
+    try {
+        const res = await fetch('/api/extensions/discover', { cache: 'no-store' });
+        if (res.ok) list = await res.json();
+    } catch (e) { list = []; }
+    if (!Array.isArray(list)) list = [];
+
+    const rows = [];
+    await Promise.all(list.filter((x) => x && x.type !== 'system').map(async (x) => {
+        const name = String(x.name);
+        const manifest = await nqrGetManifest(name, true);
+        rows.push({
+            name: name,
+            display: (manifest && manifest.display_name) || name.split('/').pop(),
+            version: (manifest && manifest.version) || '',
+            manifest: manifest,
+            grade: nqrGradeOf(manifest),
+        });
+    }));
+
+    const rank = { full: 0, css: 1, none: 2 };
+    rows.sort((a, b) => {
+        const d = rank[a.grade] - rank[b.grade];
+        if (d !== 0) return d;
+        return a.display.localeCompare(b.display, 'zh-Hans-CN');
+    });
+
+    nqrState.rows = rows;
+    nqrState.loaded = true;
+    return rows;
+}
+
+// 换样式：href 属性可能是相对路径，link.href 是绝对路径，两边都要认
+function nqrSwapStyle(cssUrl, version) {
+    const target = nqrAbs(cssUrl);
+    const olds = Array.prototype.slice.call(document.querySelectorAll('link[rel="stylesheet"]')).filter((link) => {
+        const abs = String(link.href || '').split('?')[0];
+        const raw = String(link.getAttribute('href') || '').split('?')[0];
+        return abs === target || raw === target;
+    });
+    const dropOld = function () {
+        olds.forEach((old) => { try { old.remove(); } catch (e) { /* 已被移除 */ } });
+    };
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = target + '?v=' + encodeURIComponent(version);
+    link.onload = dropOld;
+    link.onerror = function () { try { link.remove(); } catch (e) { /* 忽略 */ } };
+    (document.head || document.documentElement).appendChild(link);
+    setTimeout(dropOld, 500); // onload 偶尔不触发，兜底再清一次
+}
+
+async function nqrReload(name) {
+    if (nqrState.busy) { nqrTip('正在更新，请稍等'); return; }
+    const manifest = await nqrGetManifest(name, true);
+    if (!manifest) { nqrTip('读不到 ' + name + ' 的 manifest.json', 'bad'); return; }
+
+    const grade = nqrGradeOf(manifest);
+    const label = manifest.display_name || name;
+
+    if (grade === 'none') {
+        nqrTip('这个扩展没有 hooks 也没有样式，只能刷新页面', 'bad');
+        return;
+    }
+    if (grade === 'css') {
+        if (!manifest.css) { nqrTip('这个扩展没有 css 文件', 'bad'); return; }
+        nqrSwapStyle('/scripts/extensions/' + name + '/' + manifest.css, String(Date.now()));
+        settings.hotFav = name;
+        saveSettingsDebounced();
+        nqrTip('样式已更新 · ' + label, 'ok');
+        nqrRenderList();
+        return;
+    }
+
+    nqrState.busy = true;
+    nqrTip('正在更新 ' + label + ' …');
+    nqrMarkBusy(true);
+    const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+
+    try {
+        const base = '/scripts/extensions/' + name + '/';
+        const jsUrl = nqrAbs(base + manifest.js);
+        const cssUrl = manifest.css ? nqrAbs(base + manifest.css) : '';
+        const versionRaw = String(manifest.version || '0') + '-' + Date.now();
+        const hooks = manifest.hooks || {};
+
+        // 1) 先把新代码拉下来执行：新模块有问题会直接抛错，旧实例仍然在跑，界面不消失
+        const nextModule = await import(jsUrl + '?v=' + encodeURIComponent(versionRaw));
+        if (!nextModule || typeof nextModule[hooks.activate] !== 'function') {
+            throw new Error('新版本里找不到 ' + hooks.activate + '()');
+        }
+
+        // 2) 旧实例卸妆：同一个 URL 命中浏览器模块缓存，拿到的就是正在运行的那一份
+        try {
+            const oldModule = await import(jsUrl);
+            const dispose = oldModule && oldModule[hooks.disable];
+            if (typeof dispose === 'function') await dispose();
+        } catch (e) {
+            console.warn('[nicoQuickCommands] 旧实例清理失败（继续装新的）', e);
+        }
+
+        // 3) 换样式
+        if (cssUrl) nqrSwapStyle(cssUrl, versionRaw);
+
+        // 4) 新实例上岗
+        await nextModule[hooks.activate]();
+
+        const cost = Math.round(((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - t0);
+        settings.hotFav = name;
+        saveSettingsDebounced();
+        // 更新的是自己时，旧面板已被 destroy 移除；留个标记让新面板回到热更页
+        if (String(name).indexOf('nicoQuickCommands') >= 0) {
+            try { sessionStorage.setItem('nqcHotReturn', '1'); } catch (e) { /* 忽略 */ }
+        }
+        // 更新的是自己时，旧面板已被 destroy 移除，这里只更新得动还活着的那份界面
+        nqrTip('已更新 ' + label + ' · ' + cost + 'ms', 'ok');
+        nqrRenderList();
+    } catch (e) {
+        console.error('[nicoQuickCommands] 热更新失败', e);
+        nqrTip('更新失败：' + (e && e.message ? e.message : e), 'bad');
+    } finally {
+        nqrState.busy = false;
+        nqrMarkBusy(false);
+    }
+}
+
+function nqrMarkBusy(on) {
+    if (panel) panel.classList.toggle('hot-busy', !!on);
+}
+
+/* ---------- 变化监视 ---------- */
+
+function nqrTypingRecently() {
+    if (Date.now() - nqrState.lastTypeAt > 1500) return false;
+    const active = document.activeElement;
+    if (!active) return false;
+    const tag = active.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || active.isContentEditable === true;
+}
+
+async function nqrSignatureOf(row) {
+    const manifest = row.manifest || {};
+    const files = [manifest.js, manifest.css].filter((f) => typeof f === 'string' && f);
+    if (!files.length) return '';
+    // js 与 css 的 HEAD 并行发，串行会让每轮轮询多等一个往返
+    const parts = await Promise.all(files.map(async (file) => {
+        try {
+            const res = await fetch('/scripts/extensions/' + row.name + '/' + file, { method: 'HEAD', cache: 'no-store' });
+            if (!res.ok) return 'x';
+            return [
+                res.headers.get('content-length') || '',
+                res.headers.get('etag') || res.headers.get('last-modified') || '',
+            ].join(':');
+        } catch (e) { return 'e'; }
+    }));
+    return parts.join('|');
+}
+
+// 只盯「能热更的」和「上次点过的」，避免每 3 秒对所有扩展发请求
+function nqrWatchRows(rows) {
+    const fav = settings.hotFav || '';
+    return rows.filter((r) => r.grade === 'full' || r.name === fav);
+}
+
+async function nqrPollOnce() {
+    if (!settings.hotAuto) return;
+    if (document.hidden || nqrState.busy) return;
+    const rows = nqrState.rows.length ? nqrState.rows : await nqrDiscover();
+    if (!rows.length) return;
+
+    // 一轮里所有被监视的文件并行取签名，避免逐个往返叠加
+    const targets = nqrWatchRows(rows);
+    const sigs = await Promise.all(targets.map((row) => nqrSignatureOf(row)));
+
+    for (let i = 0; i < targets.length; i++) {
+        const row = targets[i];
+        const sig = sigs[i];
+        if (!sig) continue;
+        const prev = nqrState.baselines[row.name];
+        nqrState.baselines[row.name] = sig;
+        if (prev === undefined || prev === sig) continue;
+        if (nqrTypingRecently()) { nqrState.pending = row.name; return; }
+        await nqrReload(row.name);
+        return;
+    }
+
+    if (nqrState.pending) {
+        const name = nqrState.pending;
+        if (!nqrTypingRecently()) {
+            nqrState.pending = '';
+            const row = rows.find((r) => r.name === name);
+            if (row) await nqrReload(name);
+        }
+    }
+}
+
+function nqrSeedBaselines(rows) {
+    nqrWatchRows(rows).forEach((row) => {
+        nqrSignatureOf(row).then((sig) => { if (sig) nqrState.baselines[row.name] = sig; });
+    });
+}
+
+function nqrStartWatch() {
+    nqrStopWatch();
+    if (!settings.hotAuto) return;
+    // 列表已经在手上就不要再拉一遍：省掉一次 30 个 manifest 请求
+    if (nqrState.rows.length) {
+        nqrSeedBaselines(nqrState.rows);
+    } else {
+        // 先取一遍基线，否则第一次轮询会把「没变」误判成「变了」
+        nqrDiscover().then((rows) => {
+            nqrRenderList();
+            nqrSeedBaselines(rows);
+        }).catch(() => { /* 读不到就等下一轮 */ });
+    }
+    nqrState.timer = setInterval(() => { nqrPollOnce(); }, NQR_POLL_MS);
+}
+
+function nqrStopWatch() {
+    if (nqrState.timer) {
+        clearInterval(nqrState.timer);
+        nqrState.timer = 0;
+    }
+}
+
+/* ---------- 第 4 页渲染 ---------- */
+
+function nqrGradeLabel(grade) {
+    if (grade === 'full') return '热更';
+    if (grade === 'css') return '仅样式';
+    return '需刷新';
+}
+
+function nqrVisibleRows() {
+    const q = nqrState.filter.trim().toLowerCase();
+    if (!q) return nqrState.rows;
+    return nqrState.rows.filter((row) =>
+        row.display.toLowerCase().indexOf(q) >= 0 || row.name.toLowerCase().indexOf(q) >= 0);
+}
+
+function nqrRenderList() {
+    if (!nqcHotListEl) return;
+    const keepTop = nqcHotListEl.scrollTop;
+    nqcHotListEl.textContent = '';
+
+    if (!nqrState.loaded) {
+        nqcHotListEl.appendChild(nqrEl('div', 'nqc-hot-empty', '读取扩展列表…'));
+        return;
+    }
+
+    const rows = nqrVisibleRows();
+    if (!rows.length) {
+        nqcHotListEl.appendChild(nqrEl('div', 'nqc-hot-empty', '没有匹配的扩展'));
+        return;
+    }
+
+    const frag = document.createDocumentFragment();
+    rows.forEach((row) => {
+        const item = nqrEl('div', 'nqc-hot-row' + (row.grade === 'none' ? ' is-locked' : ''));
+        item.dataset.name = row.name;
+
+        const main = nqrEl('div', 'nqc-hot-main');
+        const line = nqrEl('div', 'nqc-hot-nm');
+        line.appendChild(nqrEl('span', 'nqc-hot-nm-txt', row.display));
+        line.appendChild(nqrEl('span', 'nqc-hot-chip is-' + row.grade, nqrGradeLabel(row.grade)));
+        if (row.name === settings.hotFav) line.appendChild(nqrEl('span', 'nqc-hot-chip is-fav', '常用'));
+
+        main.appendChild(line);
+        main.appendChild(nqrEl('div', 'nqc-hot-sub',
+            row.name.replace(/^third-party\//, '') + (row.version ? ' · v' + row.version : '')));
+
+        item.appendChild(main);
+        item.appendChild(nqrEl('span', 'nqc-hot-act',
+            row.grade === 'none' ? '刷新' : (row.grade === 'full' ? '更新' : '换样式')));
+        frag.appendChild(item);
+    });
+    nqcHotListEl.appendChild(frag);
+    nqcHotListEl.scrollTop = keepTop;
+}
+
+// 只绑一次：元素引用 + 事件委托
+function nqcMountHotView() {
+    nqcHotView = panel ? panel.querySelector('#nqc-hot') : null;
+    nqcHotListEl = panel ? panel.querySelector('#nqc-hot-list') : null;
+    nqcHotFilterEl = panel ? panel.querySelector('#nqc-hot-filter') : null;
+    nqcHotAutoEl = panel ? panel.querySelector('#nqc-hot-auto') : null;
+    nqcHotTipEl = panel ? panel.querySelector('#nqc-hot-tip') : null;
+
+    // 输入时推迟自动重载，避免打断正在打字的人（全局只挂一个）
+    if (!nqcHotTypeHandler) {
+        nqcHotTypeHandler = function () { nqrState.lastTypeAt = Date.now(); };
+        try { document.addEventListener('input', nqcHotTypeHandler, true); } catch (e) { nqcHotTypeHandler = null; }
+    }
+
+    if (nqcHotAutoEl) {
+        nqcHotAutoEl.checked = !!settings.hotAuto;
+        nqcHotAutoEl.addEventListener('change', () => {
+            settings.hotAuto = !!nqcHotAutoEl.checked;
+            saveSettingsDebounced();
+            if (settings.hotAuto) {
+                nqrStartWatch();
+                nqrTip('已开启自动监视 · 改完文件自动换上');
+            } else {
+                nqrStopWatch();
+                nqrTip('已关闭自动监视');
+            }
+        });
+    }
+
+    if (nqcHotFilterEl) {
+        nqcHotFilterEl.addEventListener('input', () => {
+            nqrState.filter = nqcHotFilterEl.value || '';
+            nqrRenderList();
+        });
+    }
+
+    if (nqcHotListEl) {
+        nqcHotListEl.addEventListener('click', (e) => {
+            const row = e.target && e.target.closest ? e.target.closest('.nqc-hot-row') : null;
+            if (!row || !row.dataset.name) return;
+            e.stopPropagation();
+            nqrReload(row.dataset.name);
+        });
+    }
+
+    const scanBtn = panel ? panel.querySelector('#nqc-hot-scan') : null;
+    if (scanBtn) {
+        scanBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            nqrState.loaded = false;
+            nqrRenderList();
+            nqrDiscover().then(() => {
+                nqrRenderList();
+                nqrTip('已重新扫描 ' + nqrState.rows.length + ' 个扩展', 'ok');
+            }).catch(() => nqrTip('扫描失败', 'bad'));
+        });
+    }
+
+    // 全部样式：只换 <link>，不重建任何 DOM，一次把改过的 CSS 全刷掉
+    const allBtn = panel ? panel.querySelector('#nqc-hot-all') : null;
+    if (allBtn) {
+        allBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (!nqrState.rows.length) { nqrTip('先扫描一次扩展列表', 'bad'); return; }
+            let n = 0;
+            nqrState.rows.forEach((row) => {
+                const mf = row.manifest || {};
+                if (!mf.css || typeof mf.css !== 'string') return;
+                nqrSwapStyle('/scripts/extensions/' + row.name + '/' + mf.css, String(Date.now()));
+                n++;
+            });
+            nqrTip(n ? ('已刷新 ' + n + ' 个扩展的样式') : '没有可刷新的样式', n ? 'ok' : 'bad');
+        });
+    }
+}
+
+// 首次进入第 4 页才读扩展列表，不拖慢面板打开
+function nqcRenderHotView() {
+    if (!nqcHotView) return;
+    if (nqrState.loaded) { nqrRenderList(); return; }
+    nqrRenderList();
+    if (nqrState.loading) return; // 来回切页不重复请求
+    nqrState.loading = true;
+    nqrDiscover().then(() => {
+        nqrRenderList();
+        if (settings.hotAuto) nqrSeedBaselines(nqrState.rows);
+    }).catch(() => { /* 失败留给手动重扫 */ }).finally(() => { nqrState.loading = false; });
+}
+
+function nqrDestroy() {
+    nqrStopWatch();
+    if (nqcHotTypeHandler) {
+        try { document.removeEventListener('input', nqcHotTypeHandler, true); } catch (e) { /* 忽略 */ }
+        nqcHotTypeHandler = null;
+    }
+    nqrState.busy = false;
+    nqrState.pending = '';
+    nqrState.baselines = Object.create(null);
+    nqcHotView = null;
+    nqcHotListEl = null;
+    nqcHotFilterEl = null;
+    nqcHotAutoEl = null;
+    nqcHotTipEl = null;
+}
+
+function nqcSyncThemeMode() {
+    const onTheme = activePage === 3;
+    const onHot = activePage === 4;
+    if (panel) {
+        panel.classList.toggle('theme-mode', onTheme);
+        panel.classList.toggle('hot-mode', onHot);
+    }
+    if (nqcThemeView) nqcThemeView.classList.toggle('show', onTheme);
+    if (nqcHotView) nqcHotView.classList.toggle('show', onHot);
+    updateTabs();
+}
+
+function nqcMountThemeView() {
+    nqcThemeView = panel ? panel.querySelector('#nqc-theme') : null;
+    nqcThemeListEl = panel ? panel.querySelector('#nqc-theme-list') : null;
+    nqcThemeFilterEl = panel ? panel.querySelector('#nqc-theme-filter') : null;
+    nqcThemeHeroAv = panel ? panel.querySelector('#nqc-theme-hero-av') : null;
+    nqcThemeHeroNm = panel ? panel.querySelector('#nqc-theme-hero-nm') : null;
+    nqcThemeHeroSub = panel ? panel.querySelector('#nqc-theme-hero-sub') : null;
+    nqcThemeAutoEl = panel ? panel.querySelector('#nqc-theme-auto') : null;
+
+    if (nqcThemeHeroAv) {
+        nqcThemeHeroAv.addEventListener('error', function () { this.style.display = 'none'; });
+    }
+
+    // 事件委托：角色再多也只挂一个监听
+    if (nqcThemeListEl) {
+        nqcThemeListEl.addEventListener('click', (e) => {
+            const row = e.target && e.target.closest ? e.target.closest('.nqc-theme-row') : null;
+            if (!row) return;
+            e.stopPropagation();
+            nqcOpenThemePicker(row.dataset.char || '');
+        });
+    }
+
+    if (nqcThemeAutoEl) {
+        nqcThemeAutoEl.addEventListener('click', (e) => {
+            e.stopPropagation();
+            nqcToggleThemeAuto();
+        });
+    }
+
+    if (nqcThemeFilterEl) {
+        nqcThemeFilterEl.addEventListener('input', () => {
+            if (nqcThemeFilterTimer) clearTimeout(nqcThemeFilterTimer);
+            nqcThemeFilterTimer = setTimeout(() => {
+                nqcThemeFilterTimer = null;
+                nqcRenderThemeView();
+            }, 140);
+        });
+    }
+
+    const rf = panel ? panel.querySelector('#nqc-theme-refresh') : null;
+    if (rf) {
+        rf.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (rf.classList.contains('spin')) return;
+            rf.classList.add('spin');
+            nqcFetchThemeList(true).catch(() => null).then(() => {
+                if (!rf.isConnected) return;
+                rf.classList.remove('spin');
+                nqcRenderThemeView();
+                nqcToast('已刷新主题列表');
+            });
+        });
+    }
+
+    nqcUpdateThemeAutoBtn();
+    nqcUpdateThemeHero();
+}
+
+function nqcCloseThemePicker() {
+    const close = nqcThemePickerClose;
+    nqcThemePickerClose = null;
+    nqcThemePickerEl = null;
+    if (close) {
+        try { close(); } catch (e) { /* 忽略 */ }
+    }
+}
+
+function nqcOpenThemePicker(charName) {
+    nqcCloseThemePicker();
+    if (!panel || !charName) return;
+
+    const modal = document.createElement('div');
+    modal.className = 'nqc-modal nqc-persona-modal nqc-theme-picker';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-label', '选择角色主题');
+
+    const card = document.createElement('div');
+    card.className = 'nqc-persona-card nqc-theme-card';
+    card.addEventListener('click', (e) => e.stopPropagation());
+
+    const head = document.createElement('div');
+    head.className = 'nqc-persona-head';
+    const htext = document.createElement('div');
+    htext.className = 'nqc-persona-headtext';
+    const title = document.createElement('div');
+    title.className = 'nqc-persona-title';
+    title.textContent = '角色主题';
+    const sub = document.createElement('div');
+    sub.className = 'nqc-persona-sub';
+    htext.appendChild(title);
+    htext.appendChild(sub);
+    const x = document.createElement('button');
+    x.type = 'button';
+    x.className = 'nqc-persona-close';
+    x.setAttribute('aria-label', '关闭');
+    x.innerHTML = '&times;';
+    head.appendChild(htext);
+    head.appendChild(x);
+
+    const tools = document.createElement('div');
+    tools.className = 'nqc-theme-p-tool';
+    tools.innerHTML = '<div class="nqc-theme-search">' + NQC_SVG_SEARCH +
+        '<input type="text" class="nqc-theme-p-filter" placeholder="搜索主题" autocomplete="off"></div>';
+    const filterIn = tools.querySelector('.nqc-theme-p-filter');
+
+    const list = document.createElement('div');
+    list.className = 'nqc-persona-list nqc-theme-p-list';
+
+    card.appendChild(head);
+    card.appendChild(tools);
+    card.appendChild(list);
+    modal.appendChild(card);
+    panel.appendChild(modal);
+    nqcThemePickerEl = modal;
+
+    const close = () => {
+        if (!modal.parentNode) return;
+        try { modal.parentNode.removeChild(modal); } catch (e) { /* 忽略 */ }
+        document.removeEventListener('keydown', onKey, true);
+        if (nqcThemePickerEl === modal) {
+            nqcThemePickerEl = null;
+            nqcThemePickerClose = null;
+        }
+    };
+    nqcThemePickerClose = close;
+
+    function onKey(e) {
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            close();
+        }
+    }
+    document.addEventListener('keydown', onKey, true);
+
+    const headerText = () => {
+        const bound = nqcThemeBindingOf(charName);
+        const tail = nqcThemeNames.length ? (' · ' + nqcThemeNames.length + ' 个主题') : '';
+        sub.textContent = charName + (bound ? (' · ' + bound) : ' · 未绑定') + tail;
+        sub.title = sub.textContent;
+    };
+
+    function pick(themeName) {
+        const isCurrent = charName === nqcCurrentCharName();
+        if (!themeName) {
+            if (!nqcThemeBindingOf(charName)) { close(); return; }
+            nqcBindTheme(charName, '');
+            nqcRenderThemeView();
+            close();
+            nqcToast('已解除「' + charName + '」的主题绑定');
+            return;
+        }
+
+        nqcBindTheme(charName, themeName);
+        let applied = false;
+        if (isCurrent && settings.themeAutoApply) applied = nqcApplyTheme(themeName);
+        nqcRenderThemeView();
+        close();
+
+        if (applied) nqcToast('已应用「' + themeName + '」');
+        else if (isCurrent && settings.themeAutoApply) nqcToast('已绑定「' + themeName + '」，该主题暂不在主题列表中');
+        else nqcToast('已为「' + charName + '」绑定「' + themeName + '」');
+    }
+
+    function makeRow(themeName, label, desc, checked) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'nqc-persona-row nqc-theme-p-row' + (checked ? ' is-bound' : '');
+
+        const tile = document.createElement('span');
+        tile.className = 'nqc-theme-tile' + (themeName ? '' : ' is-none');
+        tile.textContent = themeName ? nqcMonogram(themeName) : '—';
+
+        const txt = document.createElement('span');
+        txt.className = 'nqc-persona-txt';
+        const nm = document.createElement('span');
+        nm.className = 'nqc-persona-name';
+        nm.textContent = label;
+        txt.appendChild(nm);
+        if (desc) {
+            const ds = document.createElement('span');
+            ds.className = 'nqc-persona-desc';
+            ds.textContent = desc;
+            txt.appendChild(ds);
+        }
+
+        const check = document.createElement('span');
+        check.className = 'nqc-persona-check';
+        check.innerHTML = NQC_SVG_CHECK;
+
+        row.appendChild(tile);
+        row.appendChild(txt);
+        row.appendChild(check);
+        row.addEventListener('click', () => pick(themeName));
+        return row;
+    }
+
+    function renderThemes() {
+        const filter = String(filterIn.value || '').trim().toLowerCase();
+        const bound = nqcThemeBindingOf(charName);
+        list.innerHTML = '';
+
+        const frag = document.createDocumentFragment();
+        let shown = 0;
+
+        frag.appendChild(makeRow('', '不绑定主题', '只记录绑定，不自动切换', !bound));
+
+        for (const t of nqcThemeNames) {
+            if (filter && t.toLowerCase().indexOf(filter) === -1) continue;
+            frag.appendChild(makeRow(t, t, '', t === bound));
+            shown++;
+        }
+        list.appendChild(frag);
+
+        if (!nqcThemeNames.length) {
+            const tip = document.createElement('div');
+            tip.className = 'nqc-persona-empty nqc-theme-p-empty';
+            tip.innerHTML = themesLoaded
+                ? '<b>还没读到主题</b>返回上一页点刷新，稍后再试'
+                : '<b>正在读取主题</b>首次打开只需稍等片刻';
+            list.appendChild(tip);
+        } else if (!shown) {
+            const tip = document.createElement('div');
+            tip.className = 'nqc-persona-empty nqc-theme-p-empty';
+            tip.innerHTML = '<b>没有匹配的主题</b>换个关键词试试';
+            list.appendChild(tip);
+        }
+        headerText();
+    }
+
+    let themesLoaded = false;
+
+    let filterTimer = null;
+    filterIn.addEventListener('input', () => {
+        if (filterTimer) clearTimeout(filterTimer);
+        filterTimer = setTimeout(() => {
+            filterTimer = null;
+            renderThemes();
+        }, 120);
+    });
+
+    x.addEventListener('click', close);
+    modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
+
+    renderThemes();
+    nqcFetchThemeList().catch(() => null).then(() => {
+        themesLoaded = true;
+        if (!modal.isConnected) return;
+        renderThemes();
+    });
+}
+
+function nqcUnbindThemeEvents() {
+    const c = nqcGetContext();
+    if (c && c.eventSource) {
+        nqcThemeListeners.forEach(({ name, fn }) => {
+            try { c.eventSource.removeListener(name, fn); } catch (e) { try { c.eventSource.off(name, fn); } catch (_) { /* 忽略 */ } }
+        });
+    }
+    nqcThemeListeners.length = 0;
+}
+
+function nqcBindThemeEvents() {
+    nqcUnbindThemeEvents();
+    const c = nqcGetContext();
+    if (!c || !c.eventSource) return;
+    const et = c.eventTypes || {};
+    const on = (key, fn) => {
+        const name = et[key];
+        if (!name) return;
+        try {
+            c.eventSource.on(name, fn);
+            nqcThemeListeners.push({ name, fn });
+        } catch (e) { /* 忽略 */ }
+    };
+    on('CHAT_CHANGED', nqcOnThemeChatChanged);
+    on('CHARACTER_MESSAGE_RENDERED', nqcUpdateThemeHighlight);
+    on('CHARACTER_PAGE_LOADED', nqcOnThemeCharListLoaded);
+}
+
+function nqcInitTheme() {
+    // 一次性迁移旧扩展数据：绑定表 + 自动应用开关
+    try {
+        if (!settings.themeMigrated) {
+            const old = extension_settings ? extension_settings['character-theme-binder'] : null;
+            if (old && old.bindings && typeof old.bindings === 'object') {
+                Object.keys(old.bindings).forEach((key) => {
+                    const val = old.bindings[key];
+                    if (typeof val === 'string' && val && !settings.themeBindings[key]) settings.themeBindings[key] = val;
+                });
+                if (typeof old.enabled === 'boolean') settings.themeAutoApply = old.enabled;
+            }
+            settings.themeMigrated = true;
+            saveSettingsDebounced();
+            console.log('[nqc-theme] 角色主题绑定已并入快捷指令面板');
+        }
+    } catch (e) {
+        console.warn('[nqc-theme] 旧主题绑定数据迁移失败', e);
+    }
+
+    nqcUpdateThemeAutoBtn();
+    nqcUpdateThemeHero();
+    nqcBindThemeEvents();
+}
+
+function nqcDestroyTheme() {
+    if (nqcThemeApplyTimer) { clearTimeout(nqcThemeApplyTimer); nqcThemeApplyTimer = null; }
+    if (nqcThemePageTimer) { clearTimeout(nqcThemePageTimer); nqcThemePageTimer = null; }
+    if (nqcThemeFilterTimer) { clearTimeout(nqcThemeFilterTimer); nqcThemeFilterTimer = null; }
+    nqcCloseThemePicker();
+    nqcUnbindThemeEvents();
+    nqcThemeView = null;
+    nqcThemeListEl = null;
+    nqcThemeFilterEl = null;
+    nqcThemeHeroAv = null;
+    nqcThemeHeroNm = null;
+    nqcThemeHeroSub = null;
+    nqcThemeAutoEl = null;
+    nqcThemeHighlightChar = null;
+    nqcThemeCharCache = null;
+}
 
 // ========== 面板构建 ==========
 
@@ -4595,8 +6234,46 @@ function buildPanel() {
         '<div class="nqc-tabs" id="nqc-tabs">' +
         '<button type="button" class="nqc-tab active" data-pg="1">第1页</button>' +
         '<button type="button" class="nqc-tab" data-pg="2">第2页</button>' +
+        '<button type="button" class="nqc-tab" data-pg="3">主题绑定</button>' +
+        '<button type="button" class="nqc-tab" data-pg="4">热更</button>' +
         '</div>' +
         '<div class="nqc-list" id="nqc-list"></div>' +
+        '<div class="nqc-theme" id="nqc-theme">' +
+        '<div class="nqc-theme-hero">' +
+        '<img class="nqc-theme-hero-av" id="nqc-theme-hero-av" alt="">' +
+        '<div class="nqc-theme-hero-txt">' +
+        '<span class="nqc-theme-hero-nm" id="nqc-theme-hero-nm">未选择角色</span>' +
+        '<span class="nqc-theme-hero-sub" id="nqc-theme-hero-sub">切换角色时自动套用绑定主题</span>' +
+        '</div>' +
+        '<button type="button" class="nqc-theme-switch" id="nqc-theme-auto" role="switch" aria-checked="true" title="切换角色时自动应用绑定主题"><span class="nqc-theme-knob"></span></button>' +
+        '</div>' +
+        '<div class="nqc-theme-tools">' +
+        '<div class="nqc-theme-search">' + NQC_SVG_SEARCH +
+        '<input type="text" id="nqc-theme-filter" placeholder="搜索角色或主题" autocomplete="off"></div>' +
+        '<button type="button" class="nqc-arc-rf nqc-theme-rf" id="nqc-theme-refresh" title="重新读取主题列表">' + NQC_SVG_REFRESH + '</button>' +
+        '</div>' +
+        '<div class="nqc-theme-list" id="nqc-theme-list"></div>' +
+        '</div>' +
+        '<div class="nqc-hot" id="nqc-hot">' +
+        '<label class="nqc-hot-auto">' +
+        '<span class="nqc-hot-auto-txt">' +
+        '<span class="nqc-hot-auto-title">自动监视改动</span>' +
+        '<span class="nqc-hot-auto-desc">改完文件静默换上新版，不用手点</span>' +
+        '</span>' +
+        '<input type="checkbox" class="nqc-hot-auto-in" id="nqc-hot-auto">' +
+        '<span class="nqc-hot-switch"></span>' +
+        '</label>' +
+        '<div class="nqc-hot-tools">' +
+        '<div class="nqc-hot-search">' + NQC_SVG_SEARCH +
+        '<input type="text" id="nqc-hot-filter" placeholder="搜索扩展" autocomplete="off"></div>' +
+        '<button type="button" class="nqc-arc-rf" id="nqc-hot-scan" title="重新扫描扩展">' + NQC_SVG_REFRESH + '</button>' +
+        '</div>' +
+        '<div class="nqc-hot-list" id="nqc-hot-list"></div>' +
+        '<div class="nqc-hot-foot">' +
+        '<span class="nqc-hot-tip" id="nqc-hot-tip">点一行即更新，当前对话不受影响</span>' +
+        '<button type="button" class="nqc-hot-all" id="nqc-hot-all">全部样式</button>' +
+        '</div>' +
+        '</div>' +
         '<div class="nqc-add-row" id="nqc-add-row">' +
         '<input type="text" class="nqc-input" id="nqc-input" placeholder="输入新指令…" maxlength="500">' +
         '<button type="button" class="nqc-row-btn confirm" id="nqc-confirm" title="确认添加"><i class="fa-solid fa-check"></i></button>' +
@@ -4631,6 +6308,17 @@ function buildPanel() {
     idUserImg = panel.querySelector('#nqc-id-user');
     bindImgFallback(idCharImg);
     bindImgFallback(idUserImg);
+    // 顶部角色头像 → 角色 Ins 主页（存档 / 总楼层 / 游玩时长）
+    if (idCharImg) {
+        idCharImg.style.cursor = 'pointer';
+        idCharImg.title = '查看角色主页';
+        idCharImg.addEventListener('click', (e) => {
+            e.stopPropagation();
+            try {
+                if (nqcArchive && typeof nqcArchive.openProfile === 'function') nqcArchive.openProfile();
+            } catch (err) { /* 主页不影响面板主体 */ }
+        });
+    }
     addBtn = panel.querySelector('#nqc-add-btn');
     addRow = panel.querySelector('#nqc-add-row');
     inputEl = panel.querySelector('#nqc-input');
@@ -4676,9 +6364,17 @@ function buildPanel() {
     });
 
     // 夜间 class 可能由初始化/外部流程切换，监听后同步重算实色强调，避免浅底白字
+    // 只认 night 的变化：开合面板（is-open）、切页（theme-mode / hot-mode）都不影响实色强调，
+    // 却会让 class 变一次，若无脑重算就是每次开面板多做一次强制重排
     try {
-        const accentObserver = new MutationObserver(function(){ scheduleAccentTheme(); });
-        accentObserver.observe(panel, { attributes: true, attributeFilter: ['class'] });
+        const accentObserver = new MutationObserver(function (muts) {
+            const before = (muts && muts.length ? muts[0].oldValue : '') || '';
+            const after = panel.className || '';
+            const wasNight = before.indexOf('night') >= 0;
+            const isNight = after.indexOf('night') >= 0;
+            if (wasNight !== isNight) scheduleAccentTheme();
+        });
+        accentObserver.observe(panel, { attributes: true, attributeFilter: ['class'], attributeOldValue: true });
     } catch (e) { /* 忽略 */ }
 
     // 配色模式：默认黑白；点一下切换为跟随当前 CSS 主题，再点切回黑白
@@ -4697,9 +6393,14 @@ function buildPanel() {
         });
     }
 
+    // 主题绑定页（v1.8.0）：绑定元素引用、事件委托与初始状态
+    nqcMountThemeView();
+    // 热更页（v1.9.0）：原「无刷新热更新」插件并入，同样只绑一次
+    nqcMountHotView();
+    nqcSyncThemeMode();
+
     // 遮罩点击关闭（桌面端兜底）
     mask.addEventListener('click', closePanel);
-
     // 手机端修复：触摸点击遮罩/别处时，浏览器合成的 click 可能被全局 touch 处理吞掉，
     // 改用 pointerdown（按下即触发，鼠标/触屏统一，无 300ms 延迟）——面板外一律关闭
     document.addEventListener('pointerdown', (e) => {
@@ -4745,7 +6446,11 @@ function switchPage(pg) {
     if (pg === activePage) return; // 同页不重复渲染，零开销
     activePage = pg;
     cancelAdd();
-    renderList(); // 只重渲染列表（DocumentFragment），不重建面板
+    nqcCloseThemePicker(); // 离开主题页时收起可能存在的选择弹窗
+    nqcSyncThemeMode();    // 只切显隐/选中态，不重建面板
+    if (pg === 3) nqcRenderThemeView(); // 主题页：只重渲染角色主题列表
+    else if (pg === 4) nqcRenderHotView(); // 热更页：首次进入才读扩展列表
+    else renderList(); // 指令页：只重渲染列表（DocumentFragment）
 }
 
 function updateTabs() {
@@ -4975,7 +6680,13 @@ function openPanel() {
     isOpen = true;
     panel.classList.add('is-open');
     mask.classList.add('is-open');
-    renderList(); // 每次打开刷新计数与列表（设置可能被其它扩展/标签页改动）
+    // 当前停在主题页就刷新角色主题（指令页照旧刷新指令），都不重建面板
+    if (activePage === 3) {
+        nqcSyncThemeMode();
+        nqcRenderThemeView();
+    } else {
+        renderList(); // 每次打开刷新计数与列表（设置可能被其它扩展/标签页改动）
+    }
     updateIdentity();
     // 存档区：首次打开才拉取角色存档数量（懒加载，启动零请求）
     try { nqcArchive.onPanelOpen(); } catch (e) { console.warn('[nqc-arc] 存档区加载失败', e); }
@@ -4987,7 +6698,9 @@ function closePanel() {
     panel.classList.remove('is-open');
     mask.classList.remove('is-open');
     cancelAdd();
+    nqcCloseThemePicker();
     try { if (nqcArchive && typeof nqcArchive.dismissConfirm === 'function') nqcArchive.dismissConfirm(); } catch (e) {}
+    try { if (nqcArchive && typeof nqcArchive.closeProfile === 'function') nqcArchive.closeProfile(); } catch (e) {}
 }
 
 // ========== 手势唤醒（passive + rAF 节流，不阻塞滚动） ==========
@@ -5143,6 +6856,8 @@ export async function destroy() {
     try { if (nqcToastTimer) { clearTimeout(nqcToastTimer); nqcToastTimer = null; } } catch (e) {}
     try { if (typeof nqcArchive !== 'undefined' && nqcArchive && typeof nqcArchive.destroy === 'function') nqcArchive.destroy(); } catch (e) {}
     try { if (nqcThemeObserver) { nqcThemeObserver.disconnect(); nqcThemeObserver = null; } } catch (e) {}
+    try { nqrDestroy(); } catch (e) {}
+    try { nqcDestroyTheme(); } catch (e) {}
     try { removeIdentityListeners(); } catch (e) {}
     try { if (nqcToastEl) { nqcToastEl.remove(); nqcToastEl = null; } } catch (e) {}
     try { if (panel) { panel.remove(); panel = null; } } catch (e) {}
@@ -5169,14 +6884,28 @@ export async function init() {
     bindGesture();
     updateIdentity();
     bindIdentityEvents();
+    // 角色主题绑定：迁移旧数据 + 挂角色切换事件（主题列表按需读取，启动零请求）
+    try { nqcInitTheme(); } catch (e) { console.warn('[nqc-theme] 主题绑定初始化失败', e); }
     // 存档区：DOM 已就绪，绑定刷新 / 筛选并挂载酒馆事件（数据在首次打开面板时才拉取）
     try { nqcArchive.init(); } catch (e) { console.warn('[nqc-arc] 存档区初始化失败（不影响快捷指令）', e); }
     nqcStartHotReload();
+    // 热更页：上次开过自动监视就接着盯（未开启时零请求）
+    try { if (settings.hotAuto) nqrStartWatch(); } catch (e) { console.warn('[nqc-hot] 自动监视启动失败', e); }
+    // 刚热更过自己：新面板直接停在热更页，方便确认结果
+    try {
+        if (sessionStorage.getItem('nqcHotReturn') === '1') {
+            sessionStorage.removeItem('nqcHotReturn');
+            switchPage(4);
+        }
+    } catch (e) { /* 忽略 */ }
 
     // 页面卸载时清理面板（防止扩展热重载残留）
-    window.addEventListener('beforeunload', () => {
-        try { destroy(); } catch (e) { /* 忽略 */ }
-    });
+    // 热更会多次 init，先摘掉上一份监听，避免同一事件挂一串
+    try {
+        if (window._nqcUnloadHandler) window.removeEventListener('beforeunload', window._nqcUnloadHandler);
+    } catch (e) { /* 忽略 */ }
+    window._nqcUnloadHandler = () => { try { destroy(); } catch (e) { /* 忽略 */ } };
+    window.addEventListener('beforeunload', window._nqcUnloadHandler);
 
     console.log(`[${MODULE_NAME}] 初始化完成：左边缘右滑唤出面板（快捷指令 + 聊天存档，iOS 极简风）`);
 }
