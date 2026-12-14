@@ -4181,6 +4181,34 @@
     outline-offset: 2px;
 }
 
+/* 今日在线：一条独立的淡胶囊，和「三格」区分开（角色维度 vs 我的维度） */
+.nqc-ip-today {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    width: -moz-fit-content;
+    width: fit-content;
+    margin: 8px 2px 0;
+    padding: 3px 8px;
+    border-radius: 7px;
+    background: rgba(118, 118, 128, 0.1);
+}
+
+.nqc-ip-today-k {
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    color: #8e8e93;
+}
+
+.nqc-ip-today-v {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: -0.1px;
+    color: #26262a;
+    font-variant-numeric: tabular-nums;
+}
+
 .nqc-ip-meta {
     margin: 5px 2px 0;
     font-size: 9.5px;
@@ -4269,6 +4297,18 @@
 #nqc-panel.night .nqc-ip-ico,
 #nqc-panel.night .nqc-ip-hd {
     color: rgba(255, 255, 255, 0.55);
+}
+
+#nqc-panel.night .nqc-ip-today {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+#nqc-panel.night .nqc-ip-today-k {
+    color: rgba(255, 255, 255, 0.42);
+}
+
+#nqc-panel.night .nqc-ip-today-v {
+    color: #f2f2f5;
 }
 
 #nqc-panel.night .nqc-ip-hd:hover,

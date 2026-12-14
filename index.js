@@ -72,7 +72,7 @@ import { saveSettingsDebounced } from '../../../../script.js';
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.12.0';
+const MODULE_VERSION = '1.13.0';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -489,7 +489,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.12.0';
+    var MODULE_VERSION = '1.13.0';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -4623,8 +4623,9 @@ var nqcArchive = (function(){
         timers.forEach(function(id){ clearTimeout(id); });
         timers = [];
         try{ if(insTickTimer){ clearInterval(insTickTimer); insTickTimer = 0; } }catch(e){}
+        try{ insCreditOpen(); }catch(e){}
         try{ insClear(); }catch(e){}
-        try{ insDirty = 0; saveSettings(); }catch(e){}
+        try{ insDirty = 0; insOpenDirty = 0; saveSettings(); }catch(e){}
         try{ if(chatObserver) chatObserver.disconnect(); }catch(e){}
         chatObserver = null;
         try{ if(typeof __avatarGate!=='undefined' && __avatarGate && __avatarGate.timer){ clearTimeout(__avatarGate.timer); __avatarGate.timer=null; } }catch(e){}
@@ -4705,8 +4706,11 @@ var nqcArchive = (function(){
     var INS_SEED_SEC_PER_FLOOR = 40; // 历史时长估算：每楼约 40 秒，只在首次打开时折算一次
     var INS_TICK_MS = 20000;         // 活跃计时粒度
     var INS_IDLE_GAP = 180000;       // 3 分钟无任何输入视为挂机，不再计时
+    var INS_OPEN_CAP_SEC = 120;      // 单次结算最多补 2 分钟，避免休眠/挂起后一次跳太多
+    var INS_OPEN_KEEP_DAYS = 14;     // 今日在线只留最近 14 天，旧记录自动清掉
     var insEl = null, insAvatar = null, insData = null, insBusy = false;
     var insTickTimer = 0, insLastInput = Date.now(), insDirty = 0, insWatchBound = false;
+    var insOpenMark = Date.now(), insOpenDirty = 0;
 
     var INS_ICON_BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4.5 7.6 12 15 19.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     var INS_ICON_CLOSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 6.4 17.6 17.6M17.6 6.4 6.4 17.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
@@ -4756,9 +4760,61 @@ var nqcArchive = (function(){
         insDirty++;
         if(insDirty >= 3){ insDirty = 0; saveSettings(); }
     }
+    /* ===== 今日在线：只统计酒馆页面「可见」的时长，按本地日期分桶存本地 ===== */
+    function insTodayKey(){
+        var d = new Date();
+        var p = function(n){ return String(n).padStart(2, '0'); };
+        return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+    }
+    function insOpenMap(){
+        var s = getSettings();
+        if(!s) return {};
+        if(!s.openDays || typeof s.openDays !== 'object' || Array.isArray(s.openDays)) s.openDays = {};
+        return s.openDays;
+    }
+    function insTodaySeconds(){
+        var map = insOpenMap();
+        var t = Number(map[insTodayKey()]);
+        return Number.isFinite(t) && t > 0 ? t : 0;
+    }
+    /* 每次 tick 结算一次「距上次结算经过的时间」：页面可见才算，单次最多补 2 分钟；
+       写盘每 6 次 tick（约 2 分钟）落一次，叶子节点只做一次对象写入，不产生额外请求 */
+    function insCreditOpen(){
+        var now = Date.now();
+        var dt = (now - insOpenMark) / 1000;
+        insOpenMark = now;
+        if(!(dt > 0)) return;
+        if(document.visibilityState && document.visibilityState !== 'visible') return;
+        if(dt > INS_OPEN_CAP_SEC) dt = INS_OPEN_CAP_SEC;
+        var map = insOpenMap();
+        var key = insTodayKey();
+        map[key] = Math.round((Number(map[key]) || 0) + dt);
+        insOpenDirty++;
+        if(insOpenDirty >= 6){
+            insOpenDirty = 0;
+            insPruneOpenDays(map);
+            saveSettings();
+        }
+        if(insEl) insPaintToday();
+    }
+    function insPruneOpenDays(map){
+        var keys = [];
+        for(var k in map){ if(Object.prototype.hasOwnProperty.call(map, k)) keys.push(k); }
+        if(keys.length <= INS_OPEN_KEEP_DAYS) return;
+        keys.sort();
+        for(var i = 0; i < keys.length - INS_OPEN_KEEP_DAYS; i++) delete map[keys[i]];
+    }
+    function insPaintToday(){
+        if(!insEl) return;
+        var el = insEl.querySelector('.nqc-ip-today-v');
+        if(!el) return;
+        var sec = insTodaySeconds();
+        el.textContent = sec > 0 ? insFmtDur(sec) : '0m';
+    }
     /* 只在「窗口可见 + 有焦点 + 3 分钟内有过输入 + 面板收起 + 主页收起 + 有打开的聊天」时计时，
        挂机与翻面板都不计入，避免时长虚高 */
     function insTick(){
+        try{ insCreditOpen(); }catch(e){ /* 今日在线失败不影响任何功能 */ }
         try{
             if(document.visibilityState && document.visibilityState !== 'visible') return;
             if(typeof document.hasFocus === 'function' && !document.hasFocus()) return;
@@ -4782,9 +4838,16 @@ var nqcArchive = (function(){
             document.addEventListener(ev, mark, { passive: true, capture: true });
         });
         document.addEventListener('visibilitychange', function(){
-            if(document.visibilityState === 'hidden'){ insDirty = 0; saveSettings(); }
+            if(document.visibilityState === 'hidden'){
+                insDirty = 0;
+                insOpenDirty = 0;
+                try{ insPruneOpenDays(insOpenMap()); }catch(e){}
+                saveSettings();
+            }else{
+                insOpenMark = Date.now();
+            }
         });
-        window.addEventListener('pagehide', function(){ saveSettings(); });
+        window.addEventListener('pagehide', function(){ insOpenMark = Date.now(); saveSettings(); });
         if(insTickTimer) clearInterval(insTickTimer);
         insTickTimer = setInterval(insTick, INS_TICK_MS);
     }
@@ -4888,6 +4951,7 @@ var nqcArchive = (function(){
                 '<button type="button" class="nqc-ip-ico nqc-ip-rf" aria-label="刷新">' + INS_ICON_REFRESH + '</button>' +
                 '<button type="button" class="nqc-ip-ico nqc-ip-x" aria-label="收起">' + INS_ICON_CLOSE + '</button>' +
             '</div>' +
+            '<div class="nqc-ip-today"><span class="nqc-ip-today-k">今日在线</span><b class="nqc-ip-today-v">0m</b></div>' +
             '<div class="nqc-ip-meta"></div>' +
             '<div class="nqc-ip-acts">' +
                 '<button type="button" class="nqc-ip-btn is-primary" data-act="latest">继续聊天</button>' +
@@ -4963,6 +5027,9 @@ var nqcArchive = (function(){
         if(nameEl) nameEl.textContent = ch.name || String(avatar).replace(/\.png$/i, '');
         if(hdEl) hdEl.textContent = insHandleOf(ch);
         if(avEl && !avEl.getAttribute('src')) avEl.src = defaultAvatarUrl(avatar);
+        /* 打开卡片的瞬间先把这段时间结算掉，免得显示的是上一次 tick 的旧值 */
+        try{ insCreditOpen(); }catch(e){}
+        insPaintToday();
 
         /* 读取中：数字轻微呼吸，已缓存的存档数先顶上，避免看起来像坏掉 */
         var statsEl = card.querySelector('.nqc-ip-stats');
