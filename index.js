@@ -65,6 +65,12 @@
  *   2) 存档卡片标题 / 元信息 / 最后一条消息预览全部完整展示（可换行，不再出现省略号）；
  *   3) 世界书方案按当前所选世界书读取（编辑器选中 > 当前存档绑定 > 角色绑定 > 全局唯一兜底）。
  *
+ * v1.15.0 更新：
+ *   1) 收起判定只认 DOM 可见状态，isOpen 与 class 脱钩时点空白同样能收；
+ *   2) 点空白改为 pointerdown / click / touchstart 三重兜底，且忽略程序化 click 与拖拽尾巴；
+ *   3) 新增面板内向左划收起（鼠标与触屏分别走 pointer / touch，阈值 60px，竖向滚动与头像横条横滑不误触）；
+ *   4) 手势唤醒改用 try/finally 解锁，异常不再让后续开合全部失效。
+ *
  * 纯前端扩展，不修改 SillyTavern 核心代码；禁用或删除本扩展即可完全移除。
  */
 
@@ -72,7 +78,7 @@ import { saveSettingsDebounced } from '../../../../script.js';
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.14.0';
+const MODULE_VERSION = '1.15.0';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -136,6 +142,7 @@ if (!Array.isArray(settings.commands2)) settings.commands2 = [];
 // ========== 参数 ==========
 const EDGE_WIDTH = 40;      // 左边缘触发宽度（px）
 const SWIPE_THRESHOLD = 30; // 向右滑动打开阈值（px）
+const CLOSE_SWIPE_THRESHOLD = 60; // 向左滑动收起阈值（px，快速轻扫按 70% 判定）
 const PANEL_HIDDEN_OFFSET = 342; // 与 CSS #nqc-panel left:-342px 保持一致
 
 // ========== 状态 ==========
@@ -489,7 +496,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.14.0';
+    var MODULE_VERSION = '1.15.0';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -6479,13 +6486,8 @@ function buildPanel() {
 
     // 遮罩点击关闭（桌面端兜底）
     mask.addEventListener('click', closePanel);
-    // 手机端修复：触摸点击遮罩/别处时，浏览器合成的 click 可能被全局 touch 处理吞掉，
-    // 改用 pointerdown（按下即触发，鼠标/触屏统一，无 300ms 延迟）——面板外一律关闭
-    document.addEventListener('pointerdown', (e) => {
-        if (!isOpen) return; // 未打开时零开销
-        if (e.target instanceof Element && e.target.closest('#nqc-panel')) return;
-        closePanel();
-    }, true);
+    // 收起方式统一交给 bindDismiss：面板外点击（pointerdown / click / touchstart 三重兜底）+ 面板内左滑
+    bindDismiss();
 
     // 新增指令：展开输入行
     addBtn.addEventListener('click', () => {
@@ -6758,23 +6760,36 @@ function openPanel() {
     isOpen = true;
     panel.classList.add('is-open');
     mask.classList.add('is-open');
+    nqcOpenedAt = Date.now(); // 刚打开的短暂窗口内忽略「点空白收起」，避免唤出手势自身合成的 click 立刻把面板关掉
     // 当前停在主题页就刷新角色主题（指令页照旧刷新指令），都不重建面板
-    if (activePage === 3) {
-        nqcSyncThemeMode();
-        nqcRenderThemeView();
-    } else {
-        renderList(); // 每次打开刷新计数与列表（设置可能被其它扩展/标签页改动）
+    try {
+        if (activePage === 3) {
+            nqcSyncThemeMode();
+            nqcRenderThemeView();
+        } else {
+            renderList(); // 每次打开刷新计数与列表（设置可能被其它扩展/标签页改动）
+        }
+        updateIdentity();
+    } catch (e) {
+        console.warn('[nqc] 面板内容刷新失败（不影响开关）', e);
     }
-    updateIdentity();
     // 存档区：首次打开才拉取角色存档数量（懒加载，启动零请求）
     try { nqcArchive.onPanelOpen(); } catch (e) { console.warn('[nqc-arc] 存档区加载失败', e); }
 }
 
+// 面板是否真的在屏幕上：只认 DOM 状态，避免 isOpen 变量与 class 不同步时「点空白收不起来」
+function panelVisible() {
+    return !!(panel && panel.classList && panel.classList.contains('is-open'));
+}
+
 function closePanel() {
-    if (!isOpen) return;
+    // 以前这里只看 isOpen：一旦变量与 DOM 脱节（热更、外部改 class、存档卡跳转）就再也点不动，
+    // 现在只要面板可见或 isOpen 为真，都强制收一次，重复调用零成本
+    if (!isOpen && !panelVisible()) return;
     isOpen = false;
-    panel.classList.remove('is-open');
-    mask.classList.remove('is-open');
+    if (panel) panel.classList.remove('is-open', 'nqc-dragging');
+    if (mask) mask.classList.remove('is-open');
+    nqcSwipeReset();
     cancelAdd();
     nqcCloseThemePicker();
     try { if (nqcArchive && typeof nqcArchive.dismissConfirm === 'function') nqcArchive.dismissConfirm(); } catch (e) {}
@@ -6783,9 +6798,41 @@ function closePanel() {
 
 // ========== 手势唤醒（passive + rAF 节流，不阻塞滚动） ==========
 
+// 触屏左滑收起：走 touch 事件更稳（pointer 事件在可滚动容器里常被浏览器按滚动取消）
+let csActive = false;
+let csX = 0;
+let csY = 0;
+let csDir = 0;
+
+function nqcCloseSwipeStart(e) {
+    if (!panelVisible()) return;
+    const touch = e.touches && e.touches[0];
+    if (!touch) return;
+    if (nqcSwipeIgnored(e.target)) return; // 头像横条等可横滚区域不接管
+    csActive = true;
+    csX = touch.clientX;
+    csY = touch.clientY;
+    csDir = 0;
+}
+
+function nqcCloseSwipeMove(e) {
+    if (!csActive) return;
+    const touch = e.touches && e.touches[0];
+    if (!touch) return;
+    const dx = touch.clientX - csX;
+    const dy = touch.clientY - csY;
+    if (!csDir) {
+        if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+        if (Math.abs(dy) >= Math.abs(dx)) { csActive = false; return; } // 竖滑：让页面正常滚动
+        csDir = dx < 0 ? -1 : 1;
+    }
+    if (csDir !== -1) { csActive = false; return; } // 只认向左
+    if (-dx >= CLOSE_SWIPE_THRESHOLD) { csActive = false; closePanel(); }
+}
+
 const handlers = {
     ts(e) {
-        if (isOpen) return;
+        if (isOpen) { nqcCloseSwipeStart(e); return; } // 开着时：触摸左滑收起（触屏走 touch 事件更稳，pointer 会被滚动取消）
         const touch = e.touches && e.touches[0];
         if (!touch) return;
         startX = touch.clientX;
@@ -6793,18 +6840,24 @@ const handlers = {
         isEdgeTouch = startX <= EDGE_WIDTH; // 左边缘触发
     },
     tm(e) {
+        if (isOpen) { nqcCloseSwipeMove(e); return; }
         if (!isEdgeTouch || isOpen) return;
         if (ticking) return;
         const touch = e.touches && e.touches[0];
         if (!touch) return;
         window.requestAnimationFrame(() => {
-            const diffX = touch.clientX - startX; // 向右滑为正
-            const diffY = Math.abs(startY - touch.clientY);
-            if (diffX > SWIPE_THRESHOLD && diffX > diffY) {
-                openPanel();
-                isEdgeTouch = false;
+            try {
+                const diffX = touch.clientX - startX; // 向右滑为正
+                const diffY = Math.abs(startY - touch.clientY);
+                if (diffX > SWIPE_THRESHOLD && diffX > diffY) {
+                    openPanel();
+                    isEdgeTouch = false;
+                }
+            } catch (err) {
+                console.warn('[nqc] 唤出面板失败', err);
+            } finally {
+                ticking = false; // 异常也必须解锁，否则后续手势全部失效
             }
-            ticking = false;
         });
         ticking = true;
     },
@@ -6819,17 +6872,26 @@ const handlers = {
         if (!isMouseDown || !isEdgeTouch || isOpen) return;
         if (ticking) return;
         window.requestAnimationFrame(() => {
-            if (e.clientX - startX > SWIPE_THRESHOLD) { // 向右拖为正
-                openPanel();
-                isEdgeTouch = false;
+            try {
+                if (e.clientX - startX > SWIPE_THRESHOLD) { // 向右拖为正
+                    openPanel();
+                    isEdgeTouch = false;
+                }
+            } catch (err) {
+                console.warn('[nqc] 唤出面板失败', err);
+            } finally {
+                ticking = false; // 同上：异常也要解锁
             }
-            ticking = false;
         });
         ticking = true;
     },
     mu() {
         isMouseDown = false;
         isEdgeTouch = false;
+    },
+    te() {
+        csActive = false;
+        csDir = 0;
     },
 };
 
@@ -6840,6 +6902,8 @@ function bindGesture() {
         const h = doc._nqcHandlers;
         doc.removeEventListener('touchstart', h.ts);
         doc.removeEventListener('touchmove', h.tm);
+        doc.removeEventListener('touchend', h.te);
+        doc.removeEventListener('touchcancel', h.te);
         doc.removeEventListener('mousedown', h.md);
         doc.removeEventListener('mousemove', h.mm);
         doc.removeEventListener('mouseup', h.mu);
@@ -6848,9 +6912,139 @@ function bindGesture() {
     // 全部 passive: true，杜绝阻塞主渲染线程
     doc.addEventListener('touchstart', handlers.ts, { passive: true });
     doc.addEventListener('touchmove', handlers.tm, { passive: true });
+    doc.addEventListener('touchend', handlers.te, { passive: true });
+    doc.addEventListener('touchcancel', handlers.te, { passive: true });
     doc.addEventListener('mousedown', handlers.md, { passive: true });
     doc.addEventListener('mousemove', handlers.mm, { passive: true });
     doc.addEventListener('mouseup', handlers.mu, { passive: true });
+}
+
+// ========== 收起：点面板外 / 面板内左滑 ==========
+
+let swipeActive = false;
+let swipePid = null;
+let swipeX = 0;
+let swipeY = 0;
+let swipeT = 0;
+let swipeDir = 0; // 0=未定 1=向右 -1=向左
+let nqcOpenedAt = 0;      // 面板打开时刻（毫秒）
+let nqcDownInside = false; // 本次手势的按下点是否在面板内
+let nqcDownX = null;       // 本次手势起点（用于区分「点」和「拖」）
+let nqcDownY = null;
+let nqcMoved = 0;          // 本次手势累计位移
+const OPEN_GUARD_MS = 420; // 打开后这段时间内的 click 不当成「点空白」
+const TAP_SLOP = 8;        // 位移小于这个值才算点击，超过算拖拽
+
+function nqcSwipeReset() {
+    swipeActive = false;
+    swipePid = null;
+    swipeDir = 0;
+}
+
+// 起点落在输入框、可横向滚动的列表上时不接管：避免抢走文本光标与头像横条的横滑
+function nqcSwipeIgnored(node) {
+    if (!(node instanceof Element)) return true;
+    if (node.closest('input, textarea, select, [contenteditable="true"]')) return true;
+    let el = node;
+    while (el && el !== panel) {
+        try {
+            const ox = getComputedStyle(el).overflowX;
+            if ((ox === 'auto' || ox === 'scroll') && el.scrollWidth > el.clientWidth + 4) return true;
+        } catch (e) { /* 忽略 */ }
+        el = el.parentElement;
+    }
+    return false;
+}
+
+function nqcSwipeStart(e) {
+    if (!swipeViable(e)) return;
+    swipeActive = true;
+    swipePid = e.pointerId;
+    swipeX = e.clientX;
+    swipeY = e.clientY;
+    swipeT = Date.now();
+    swipeDir = 0;
+}
+
+function swipeViable(e) {
+    if (!e.isPrimary) return false;
+    if (e.pointerType === 'mouse' && e.button !== 0) return false;
+    return !nqcSwipeIgnored(e.target);
+}
+
+function nqcSwipeMove(e) {
+    if (!swipeActive || e.pointerId !== swipePid) return;
+    const dx = e.clientX - swipeX;
+    const dy = e.clientY - swipeY;
+    if (!swipeDir) {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return; // 抖动阈值，避免误判
+        if (Math.abs(dy) >= Math.abs(dx)) { nqcSwipeReset(); return; } // 判为竖滑/滚动，放弃
+        swipeDir = dx < 0 ? -1 : 1;
+    }
+    if (swipeDir !== -1) { nqcSwipeReset(); return; } // 只认向左
+    const fast = Date.now() - swipeT < 280;
+    if (-dx >= (fast ? CLOSE_SWIPE_THRESHOLD * 0.7 : CLOSE_SWIPE_THRESHOLD)) closePanel();
+}
+
+function bindDismiss() {
+    const doc = document;
+    const old = doc._nqcDismissHandlers;
+    if (old) {
+        doc.removeEventListener('pointerdown', old.pd, true);
+        doc.removeEventListener('click', old.ck, true);
+        doc.removeEventListener('touchstart', old.ts, true);
+        doc.removeEventListener('pointermove', old.pm, true);
+        doc.removeEventListener('pointerup', old.pu, true);
+        doc.removeEventListener('pointercancel', old.pu, true);
+    }
+    const h = {
+        // 按下即判：面板外一律收起（鼠标 / 触屏统一，无 300ms 延迟）
+        pd(e) {
+            nqcDownX = e.clientX;
+            nqcDownY = e.clientY;
+            nqcMoved = 0;
+            if (!panelVisible()) return;
+            const inside = e.target instanceof Element && !!e.target.closest('#nqc-panel');
+            nqcDownInside = inside;
+            if (inside) { nqcSwipeStart(e); return; }
+            nqcSwipeReset();
+            if (Date.now() - nqcOpenedAt < OPEN_GUARD_MS) return;
+            closePanel();
+        },
+        // click 兜底：某些主题会在 pointerdown 上 stopPropagation / preventDefault
+        ck(e) {
+            if (!panelVisible()) return;
+            if (!e.detail) return; // 程序化 click（酒馆聚焦输入框等）detail 为 0，不算用户点击
+            if (e.target instanceof Element && e.target.closest('#nqc-panel')) return;
+            if (nqcDownInside) return;      // 手势从面板内开始、在面板外结束（拖拽/左滑），不算点空白
+            if (nqcMoved > TAP_SLOP) return; // 拖拽尾巴的 click 不算点空白
+            if (Date.now() - nqcOpenedAt < OPEN_GUARD_MS) return;
+            closePanel();
+        },
+        // touchstart 兜底：老浏览器不一定派发 pointer 事件
+        ts(e) {
+            if (!panelVisible()) return;
+            if (e.target instanceof Element && e.target.closest('#nqc-panel')) return;
+            if (Date.now() - nqcOpenedAt < OPEN_GUARD_MS) return;
+            closePanel();
+        },
+        pm(e) {
+            if (nqcDownX !== null) {
+                const d = Math.hypot(e.clientX - nqcDownX, e.clientY - nqcDownY);
+                if (d > nqcMoved) nqcMoved = d;
+            }
+            nqcSwipeMove(e);
+        },
+        // 不复位 nqcDownInside：click 在 pointerup 之后才派发，留到下一次 pointerdown 再改写
+        pu() { nqcSwipeReset(); nqcDownX = null; nqcDownY = null; },
+    };
+    doc.addEventListener('pointerdown', h.pd, { capture: true, passive: true });
+    doc.addEventListener('click', h.ck, { capture: true, passive: true });
+    doc.addEventListener('touchstart', h.ts, { capture: true, passive: true });
+    doc.addEventListener('pointermove', h.pm, { capture: true, passive: true });
+    doc.addEventListener('pointerup', h.pu, { capture: true, passive: true });
+    doc.addEventListener('pointercancel', h.pu, { capture: true, passive: true });
+    doc._nqcDismissHandlers = h;
 }
 
 // ========== 扩展入口 ==========
@@ -6946,11 +7140,24 @@ export async function destroy() {
             const h = doc._nqcHandlers;
             doc.removeEventListener('touchstart', h.ts);
             doc.removeEventListener('touchmove', h.tm);
+            doc.removeEventListener('touchend', h.te);
+            doc.removeEventListener('touchcancel', h.te);
             doc.removeEventListener('mousedown', h.md);
             doc.removeEventListener('mousemove', h.mm);
             doc.removeEventListener('mouseup', h.mu);
             delete doc._nqcHandlers;
         }
+        if (doc._nqcDismissHandlers) {
+            const d = doc._nqcDismissHandlers;
+            doc.removeEventListener('pointerdown', d.pd, true);
+            doc.removeEventListener('click', d.ck, true);
+            doc.removeEventListener('touchstart', d.ts, true);
+            doc.removeEventListener('pointermove', d.pm, true);
+            doc.removeEventListener('pointerup', d.pu, true);
+            doc.removeEventListener('pointercancel', d.pu, true);
+            delete doc._nqcDismissHandlers;
+        }
+        nqcSwipeReset();
     } catch (e) {}
 }
 
