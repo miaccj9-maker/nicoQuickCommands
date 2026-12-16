@@ -78,7 +78,7 @@ import { saveSettingsDebounced } from '../../../../script.js';
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.15.0';
+const MODULE_VERSION = '1.16.0';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -481,11 +481,11 @@ function nqcToast(msg) {
         document.body.appendChild(nqcToastEl);
     }
     nqcToastEl.textContent = msg;
-    // 强制重排以重播淡入动画（连续提示时不叠加多个 Toast）
-    void nqcToastEl.offsetWidth;
-    nqcToastEl.classList.add('show');
+    // 不再用 void offsetWidth 强制同步重排（切档瞬间正是主线程最忙的时候）：
+    // 直接挂 show class 即可，连续提示只更新文字、不重播动画，也不额外触发一次重排
+    if(!nqcToastEl.classList.contains('show')) nqcToastEl.classList.add('show');
     clearTimeout(nqcToastTimer);
-    nqcToastTimer = setTimeout(() => nqcToastEl.classList.remove('show'), 1600);
+    nqcToastTimer = setTimeout(() => { if(nqcToastEl) nqcToastEl.classList.remove('show'); }, 1600);
 }
 
 // ========== 聊天存档区（原 nicoDrawPanel 第二页完整迁入） ==========
@@ -496,7 +496,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.15.0';
+    var MODULE_VERSION = '1.16.0';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -669,6 +669,29 @@ var nqcArchive = (function(){
     var chatObserver = null, chatObserverTarget = null;
     var applyScheduled = false;
     var avatarFileInput = null;
+    /* ---------- 性能：把可延后的重活挪出「切档瞬间」 ----------
+       大档切换时主线程被渲染占满，任何同步的全量扫描 / 网络预热都会直接变成卡顿；
+       这里统一走 requestIdleCallback（不支持则退回 setTimeout），行为不变、只是晚一点做。 */
+    function nqcIdle(fn, timeout){
+        var run = function(){ try{ fn(); }catch(e){ console.warn('[nqc-perf] 延后任务失败', e); } };
+        try{
+            if(typeof window.requestIdleCallback === 'function'){
+                window.requestIdleCallback(run, { timeout: timeout || 800 });
+                return;
+            }
+        }catch(e){ /* 退回 setTimeout */ }
+        var tid = setTimeout(run, 40);
+        timers.push(tid);
+    }
+    var avatarScanQueued = false;
+    function scheduleAvatarScan(){
+        if(avatarScanQueued) return;
+        avatarScanQueued = true;
+        nqcIdle(function(){ avatarScanQueued = false; applyAvatarForCurrentChat(); }, 900);
+    }
+    var forceAvatarStamp = {};   // chatId::url -> 1：该存档的 force_avatar 已经同步过，不再全量扫
+    var wbWorldVer = 0;          // 世界书被改写的次数，用来判断缓存的应用结果是否还成立
+    var wbAppliedStamp = {};     // world -> { planId, ver }
     function arcTimeout(fn, ms){ var id = setTimeout(fn, ms); timers.push(id); return id; }
 
     /* ---------- 极简 SVG 图标（与主页同一套 24x24 线性填充风格） ---------- */
@@ -1417,6 +1440,10 @@ var nqcArchive = (function(){
         var c = getContext();
         var chat = (c && c.chat) || [];
         if(!Array.isArray(chat) || !chat.length) return 0;
+        /* 同一个存档 + 同一个头像已经同步过就跳过：这段是全档线性扫描，
+           大档每次切档再扫一遍纯属浪费，还会因为 changed>0 触发 saveChat 整档回写 */
+        var stampKey = String((c && c.chatId) || '') + '::' + (customUrl || '');
+        if(forceAvatarStamp[stampKey]) return 0;
         var changed = 0;
         for(var i=0;i<chat.length;i++){
             var m = chat[i];
@@ -1427,6 +1454,7 @@ var nqcArchive = (function(){
                 if(m.force_avatar){ delete m.force_avatar; changed++; }
             }
         }
+        forceAvatarStamp[stampKey] = 1;
         if(changed){
             try{
                 if(arcMod.saveChatDebounced) arcMod.saveChatDebounced();
@@ -1472,12 +1500,15 @@ var nqcArchive = (function(){
         __avatarFullImpl(c, url);
     }
     /* 新消息渲染：只对新增的 .mes 节点增量换头像，不再全量扫描整档（大档防卡核心） */
-    function applyAvatarToNode(el){
+    function applyAvatarToNode(el, ch, url){
         if(!el || el.nodeType !== 1) return;
-        var ch = currentCharacter();
-        if(!ch || !ch.avatar) return;
-        var url = currentChatAvatarUrl();
-        if(!url) return;
+        if(ch === undefined || url === undefined){
+            ch = currentCharacter();
+            if(!ch || !ch.avatar) return;
+            url = currentChatAvatarUrl();
+            if(!url) return;
+        }
+        if(!ch || !url) return;
         var img = el.querySelector ? el.querySelector('.avatar img, .mes_avatar, img.avatar') : null;
         if(img){ try{ replaceMessageAvatar(img, ch.avatar, url); }catch(e){} }
         var embedded = collectEmbeddedAvatars(el);
@@ -1488,12 +1519,17 @@ var nqcArchive = (function(){
     function __avatarFlushNodes(){
         __avatarNodeScheduled = false;
         var nodes = __avatarPending; __avatarPending = [];
+        if(!nodes.length) return;
+        // 整批只解析一次「当前角色 + 本档专属头像」；没有专属头像时整批直接丢弃
+        var ch = currentCharacter();
+        var url = (ch && ch.avatar) ? currentChatAvatarUrl() : null;
+        if(!url) return;
         var seen = typeof Set === 'function' ? new Set() : null;
         for(var i=0;i<nodes.length;i++){
             var el = nodes[i];
             if(!el) continue;
             if(seen){ if(seen.has(el)) continue; seen.add(el); }
-            try{ applyAvatarToNode(el); }catch(e){}
+            try{ applyAvatarToNode(el, ch, url); }catch(e){}
         }
     }
     function scheduleAvatarNode(el){
@@ -1540,14 +1576,15 @@ var nqcArchive = (function(){
     function onMessageRendered(arg){
         var id = (typeof arg === 'object' && arg !== null) ? arg.id : arg;
         if(id === undefined || id === null) return;
-        var c = getContext();
-        var chat = (c && c.chat) || [];
-        var m = chat.find(function(x){ return String(x.id) === String(id); });
-        if(m && m.is_user) return;
+        // 先做最便宜的判定：本档没有专属头像就直接退出，不为此扫一遍 chat 数组
         var ch = currentCharacter();
         if(!ch || !ch.avatar) return;
         var url = currentChatAvatarUrl();
         if(!url) return;
+        var c = getContext();
+        var chat = (c && c.chat) || [];
+        var m = chat.find(function(x){ return String(x.id) === String(id); });
+        if(m && m.is_user) return;
         var el = document.querySelector('#chat .mes[mesid="'+id+'"]') || document.querySelector('.mes[mesid="'+id+'"]');
         if(!el) return;
         var img = el.querySelector('.avatar img, .mes_avatar, img.avatar');
@@ -2208,6 +2245,9 @@ var nqcArchive = (function(){
                 try{ m.reloadEditor(plan.world, true); }catch(e){}
             }
         }
+        // 记下「这本世界书 + 这个方案」已经落定，以及落定时的改写序号：
+        // 之后切档只要序号没变就可以直接跳过（省一次完整读取 + 可能的写盘 + 连锁重渲染）
+        if(plan.world && plan.id) wbAppliedStamp[plan.world] = { planId: plan.id, ver: wbWorldVer };
         return changed;
     }
 
@@ -2235,11 +2275,15 @@ var nqcArchive = (function(){
         var ctx = resolveWorldContext();
         var world = ctx.world;
         // 预热：方案条出现时就把条目数据读入缓存，点“新建方案”不再等网络/不再要求先动条目
+        // 用 idle 调度，避免正好卡在切档那一刻（整档渲染已经占满主线程）
         if(world && !wbPrefetched[world]){
             wbPrefetched[world] = true;
-            ensureWiModule().then(function(m){
-                if(m && typeof m.loadWorldInfo === 'function') return m.loadWorldInfo(world);
-            }).catch(function(){ wbPrefetched[world] = false; });
+            var prefWorld = world;
+            nqcIdle(function(){
+                ensureWiModule().then(function(m){
+                    if(m && typeof m.loadWorldInfo === 'function') return m.loadWorldInfo(prefWorld);
+                }).catch(function(){ wbPrefetched[prefWorld] = false; });
+            }, 2500);
         }
         var plans = world ? plansForWorld(world) : [];
         var active = world ? planById(world, worldbookActive[world]) : null;
@@ -3598,6 +3642,39 @@ var nqcArchive = (function(){
         if(!ch || !ch.avatar) return null;
         return noteKey(ch.avatar, stripJsonl(String(c.chatId)) + '.jsonl');
     }
+    /* 当前预设的条目开关是否已经与方案一致：一致就不再走 applyPresetPlanNow，
+       省掉「切预设 → 等 order 重写 → 再落开关」这一整串连锁（其它扩展都会跟着重渲染） */
+    function presetPlanSatisfied(plan){
+        try{
+            if(!plan) return false;
+            var target = String(plan.preset || '').trim();
+            if(target){
+                var info = selectedPresetInfo();
+                if(!info){
+                    // 设置面板没渲染出来时，退回预设管理器里的当前预设名
+                    try{
+                        var c0 = getContext();
+                        var gm0 = (c0 && c0.getPresetManager) || window.getPresetManager;
+                        var mgr0 = gm0 ? gm0('openai') : null;
+                        var cur = mgr0 && typeof mgr0.getSelectedPresetName === 'function' ? String(mgr0.getSelectedPresetName() || '') : '';
+                        if(cur) info = { name: cur };
+                    }catch(e2){}
+                }
+                if(!info || info.name !== target) return false;
+            }
+            var entry = ppOrderEntry();
+            if(!entry || !Array.isArray(entry.order) || !entry.order.length) return false;
+            var map = plan.entries || {};
+            var seen = 0;
+            for(var i=0;i<entry.order.length;i++){
+                var it = entry.order[i];
+                if(!it || !Object.prototype.hasOwnProperty.call(map, it.identifier)) continue;
+                seen++;
+                if(!!it.enabled !== !!map[it.identifier]) return false;
+            }
+            return seen > 0;
+        }catch(e){ return false; }
+    }
     async function applyPresetBinding(avatar, fileName, opts){
         if(ppApplying) return 0;
         ensureSettings();
@@ -3607,6 +3684,10 @@ var nqcArchive = (function(){
         if(!b) return 0;
         var plan = presetPlanById(b.preset, b.planId);
         if(!plan) return 0;
+        if(presetPlanSatisfied(plan)){
+            if(presetActive[b.preset] !== b.planId){ presetActive[b.preset] = b.planId; saveSettings(); }
+            return 0;
+        }
         ppApplying = true;
         try{
             var changed = await applyPresetPlan(plan, { silent:true });
@@ -3634,9 +3715,15 @@ var nqcArchive = (function(){
             if(!b) return;
             var plan = presetPlanById(b.preset, b.planId);
             if(!plan) return;
+            // 当前条目开关已经和方案一致 → 不切预设、不写设置，直接收工
+            if(presetPlanSatisfied(plan)){
+                if(presetActive[b.preset] !== b.planId){ presetActive[b.preset] = b.planId; saveSettings(); }
+                return;
+            }
             applyPresetPlan(plan, { silent:true }).then(function(){
+                var needSave = presetActive[b.preset] !== b.planId;
                 presetActive[b.preset] = b.planId;
-                saveSettings();
+                if(needSave) saveSettings();
                 refreshPresetBar(true);
             }).catch(function(e){
                 console.warn('[nqc-pp] 自动应用预设方案失败', e);
@@ -3863,10 +3950,19 @@ var nqcArchive = (function(){
         if(!b) return 0;
         var plan = planById(b.world, b.planId);
         if(!plan) return 0;
+        /* 同一本世界书的同一个方案已经落过、且之后世界书没被改写 → 直接跳过。
+           省掉一次完整 loadWorldInfo（网络 + 解析）以及可能的 saveWorldInfo，
+           这也是切档时连带触发其它扩展重渲染的主要来源之一。 */
+        var stamp = wbAppliedStamp[b.world];
+        if(stamp && stamp.planId === b.planId && stamp.ver === wbWorldVer){
+            if(worldbookActive[b.world] !== b.planId){ worldbookActive[b.world] = b.planId; saveSettings(); }
+            return 0;
+        }
         wbApplying = true;
         try{
             var changed = await applyWorldbookPlan(plan, { silent:true });
             worldbookActive[b.world] = b.planId;
+            wbAppliedStamp[b.world] = { planId: b.planId, ver: wbWorldVer };
             saveSettings();
             if(wbBarWorld === b.world) refreshWorldbookBar(true);
             if(changed && !(opts && opts.silent)) nqcToast('已应用世界书方案「' + planNameOf(plan) + '」');
@@ -3890,9 +3986,16 @@ var nqcArchive = (function(){
             if(!b) return;
             var plan = planById(b.world, b.planId);
             if(!plan) return;
+            // 与切档同一套判定：已经落定且世界书没被改写 → 什么也不做
+            var stamp = wbAppliedStamp[b.world];
+            if(stamp && stamp.planId === b.planId && stamp.ver === wbWorldVer){
+                if(worldbookActive[b.world] !== b.planId){ worldbookActive[b.world] = b.planId; saveSettings(); }
+                return;
+            }
             applyWorldbookPlan(plan, { silent:true }).then(function(){
+                var needSave = worldbookActive[b.world] !== b.planId;
                 worldbookActive[b.world] = b.planId;
-                saveSettings();
+                if(needSave) saveSettings();
                 if(wbBarWorld === b.world) refreshWorldbookBar(true);
             }).catch(function(e){
                 console.warn('[nqc-wb] 自动应用方案失败', e);
@@ -3919,6 +4022,8 @@ var nqcArchive = (function(){
             var refreshBtn = document.getElementById('world_refresh');
             if(refreshBtn) refreshBtn.addEventListener('click', function(){ setTimeout(function(){ refreshWorldbookBar(false); }, 120); });
             onEvent('WORLDINFO_UPDATED', function(name){
+                // 世界书被改写：之前记住的「方案已应用」全部作废，下次切档会重新核对
+                wbWorldVer++;
                 if(!wbBarWorld || name === wbBarWorld) refreshWorldbookBar(false);
             });
             onEvent('WORLDINFO_SETTINGS_UPDATED', function(){ refreshWorldbookBar(false); });
@@ -4178,10 +4283,14 @@ var nqcArchive = (function(){
             }
             try{ syncSelectedChatPole(chatBase); }catch(e){}
             updateCurrentBadges();
-            applyAvatarForCurrentChat();
-            await applyPersonaBinding(avatar, fileName);
-            await applyWorldbookBinding(avatar, fileName, { silent:true });
-            await applyPresetBinding(avatar, fileName, { silent:true });
+            // 专属头像的全量扫描挪到 idle，切档瞬间只动状态、不扫全档 DOM
+            scheduleAvatarScan();
+            // 人设 / 世界书 / 预设三件事互不依赖：并行收尾，避免串行等待叠加（各自已满足时会直接跳过）
+            await Promise.all([
+                applyPersonaBinding(avatar, fileName).catch(function(e){ console.warn('[nqc-persona] 绑定应用失败', e); }),
+                applyWorldbookBinding(avatar, fileName, { silent:true }).catch(function(e){ console.warn('[nqc-wb] 绑定应用失败', e); }),
+                applyPresetBinding(avatar, fileName, { silent:true }).catch(function(e){ console.warn('[nqc-pp] 绑定应用失败', e); })
+            ]);
             nqcToast('已加载存档');
         }catch(e){
             console.error('['+MODULE_NAME+'] 加载存档失败:', e);
@@ -4674,10 +4783,10 @@ var nqcArchive = (function(){
             wbChatSwitchedAt = Date.now();
             if(switching || deleting) return;
             updateCurrentBadges();
-            applyAvatarForCurrentChat();
+            scheduleAvatarScan();
             scheduleWorldbookApply();
             schedulePresetApply();
-            try{ if(wbBarEl) refreshWorldbookBar(false); }catch(e){}
+            nqcIdle(function(){ try{ if(wbBarEl) refreshWorldbookBar(false); }catch(e){} }, 1500);
         });
         onEvent('CHARACTER_MESSAGE_RENDERED', onMessageRendered);
         onEvent('MESSAGE_UPDATED', onMessageRendered);
@@ -4685,10 +4794,10 @@ var nqcArchive = (function(){
             ensureChatObserver();
             wbChatSwitchedAt = Date.now();
             if(switching || deleting) return;
-            applyAvatarForCurrentChat();
+            scheduleAvatarScan();
             scheduleWorldbookApply();
             schedulePresetApply();
-            try{ if(wbBarEl) refreshWorldbookBar(false); }catch(e){}
+            nqcIdle(function(){ try{ if(wbBarEl) refreshWorldbookBar(false); }catch(e){} }, 1500);
         });
 
         applyAvatarForCurrentChat();
