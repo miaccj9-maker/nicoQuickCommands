@@ -4390,3 +4390,21 @@
         font-size: 15px;
     }
 }
+/* ===== v1.17.0 热更页：GitHub 源绑定 chip ===== */
+.nqc-hot-chip.is-src {
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    opacity: .72;
+}
+.nqc-hot-chip.is-src.on {
+    opacity: 1;
+    background: rgba(59,130,246,.14);
+    color: #3b82f6;
+    border-color: rgba(59,130,246,.35);
+}
+#nqc-panel.night .nqc-hot-chip.is-src.on {
+    background: rgba(96,165,250,.18);
+    color: #93c5fd;
+    border-color: rgba(96,165,250,.32);
+}
