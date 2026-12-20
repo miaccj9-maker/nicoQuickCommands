@@ -114,6 +114,8 @@ if (typeof settings.themeMigrated !== 'boolean') settings.themeMigrated = false;
 
 // 热更新页（v1.9.0 与「无刷新热更新」插件合并后的数据位）
 if (typeof settings.hotAuto !== 'boolean') settings.hotAuto = false;
+// v1.17.0：每个扩展可绑一个 GitHub 仓库，点了先 git pull 再热更
+if (!settings.hotSrc || typeof settings.hotSrc !== 'object' || Array.isArray(settings.hotSrc)) settings.hotSrc = {};
 if (typeof settings.hotFav !== 'string') settings.hotFav = '';
 
 // 日/夜切换图标：细线 SVG（不依赖酒馆主题的 Font Awesome 版本，渲染更稳定）
@@ -5624,6 +5626,7 @@ const nqrState = {
     baselines: Object.create(null),
     pending: '',
     lastTypeAt: 0,
+    pullGuardUntil: 0,
 };
 let nqcHotView = null;
 let nqcHotListEl = null;
@@ -5728,8 +5731,74 @@ function nqrSwapStyle(cssUrl, version) {
     setTimeout(dropOld, 500); // onload 偶尔不触发，兜底再清一次
 }
 
+/* ---------- v1.17.0 GitHub 源：绑定 owner/repo，先 pull 再热更 ---------- */
+function nqrSrcKey(name) {
+    return String(name || '').replace(/^third-party\//, '');
+}
+function nqrNormSrc(v) {
+    let t = String(v || '').trim();
+    if (!t) return '';
+    t = t.replace(/^https?:\/\/(www\.)?github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '');
+    if (t.indexOf('git@github.com:') === 0) t = t.slice('git@github.com:'.length).replace(/\.git$/i, '');
+    return t;
+}
+function nqrSrcOf(name) {
+    const map = settings.hotSrc || {};
+    return map[nqrSrcKey(name)] || map[String(name)] || '';
+}
+function nqrSetSrc(name, val) {
+    if (!settings.hotSrc || typeof settings.hotSrc !== 'object') settings.hotSrc = {};
+    const key = nqrSrcKey(name);
+    const v = nqrNormSrc(val);
+    if (v) settings.hotSrc[key] = v;
+    else delete settings.hotSrc[key];
+    try { saveSettingsDebounced(); } catch (e) { /* ignore */ }
+}
+async function nqrGitPull(name) {
+    let c = null;
+    try {
+        c = (window.SillyTavern && typeof window.SillyTavern.getContext === 'function')
+            ? window.SillyTavern.getContext() : null;
+    } catch (e) { c = null; }
+    if (!c || typeof c.getRequestHeaders !== 'function') throw new Error('酒馆接口不可用');
+    const body = { extensionName: nqrSrcKey(name) };
+    if (/^third-party\//.test(String(name))) body.global = true;
+    const res = await fetch('/api/extensions/update', {
+        method: 'POST',
+        headers: c.getRequestHeaders(),
+        body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+        let t = '';
+        try { t = await res.text(); } catch (e) { t = ''; }
+        t = String(t || '').replace(/\s+/g, ' ').slice(0, 160);
+        throw new Error(t || ('HTTP ' + res.status));
+    }
+    return true;
+}
+
 async function nqrReload(name) {
     if (nqrState.busy) { nqrTip('正在更新，请稍等'); return; }
+    const src = nqrSrcOf(name);
+    if (src) {
+        nqrTip('正在从 ' + src + ' 拉取代码 …');
+        nqrState.busy = true;
+        nqrMarkBusy(true);
+        nqrState.pullGuardUntil = Date.now() + 15000;
+        try {
+            await nqrGitPull(name);
+            nqrManifestCache.delete(name);
+            nqrState.pullGuardUntil = Date.now() + 6000;
+        } catch (e) {
+            nqrState.busy = false;
+            nqrMarkBusy(false);
+            nqrState.pullGuardUntil = 0;
+            nqrTip('拉取失败：' + (e && e.message ? e.message : e), 'bad');
+            return;
+        }
+        nqrState.busy = false;
+        nqrMarkBusy(false);
+    }
     const manifest = await nqrGetManifest(name, true);
     if (!manifest) { nqrTip('读不到 ' + name + ' 的 manifest.json', 'bad'); return; }
 
@@ -5948,6 +6017,11 @@ function nqrRenderList() {
             row.name.replace(/^third-party\//, '') + (row.version ? ' · v' + row.version : '')));
 
         item.appendChild(main);
+        const srcNow = nqrSrcOf(row.name);
+        const srcBtn = nqrEl('span', 'nqc-hot-chip is-src' + (srcNow ? ' on' : ''), srcNow ? 'GH' : '源');
+        srcBtn.setAttribute('data-src', '1');
+        srcBtn.title = srcNow ? ('GitHub：' + srcNow + '（点击修改）') : '绑定 GitHub 仓库，绑好后点这一行会先拉取再热更';
+        item.appendChild(srcBtn);
         item.appendChild(nqrEl('span', 'nqc-hot-act',
             row.grade === 'none' ? '刷新' : (row.grade === 'full' ? '更新' : '换样式')));
         frag.appendChild(item);
@@ -5997,6 +6071,17 @@ function nqcMountHotView() {
             const row = e.target && e.target.closest ? e.target.closest('.nqc-hot-row') : null;
             if (!row || !row.dataset.name) return;
             e.stopPropagation();
+            const srcHit = (e.target && e.target.closest) ? e.target.closest('[data-src]') : null;
+            if (srcHit) {
+                const cur = nqrSrcOf(row.dataset.name);
+                const v = window.prompt('填 GitHub 仓库（owner/repo），留空取消绑定：', cur || '');
+                if (v === null) return;
+                nqrSetSrc(row.dataset.name, v);
+                nqrRenderList();
+                const now = nqrSrcOf(row.dataset.name);
+                nqrTip(now ? ('已绑定 ' + now) : '已取消绑定', 'ok');
+                return;
+            }
             nqrReload(row.dataset.name);
         });
     }
@@ -7226,6 +7311,8 @@ function nqcStartHotReload() {
             if (nqcHotLastToken === null) { nqcHotLastToken = data.token; return; }
             if (data.token === nqcHotLastToken) return;
             nqcHotLastToken = data.token;
+            // v1.17.0：自己触发的 git pull 也会改动文件，watcher 必然误报，这里吞掉
+            if (nqrState.pullGuardUntil && Date.now() < nqrState.pullGuardUntil) return;
             if (data.mode === 'self') nqcHotReloadSelf();
             else if (data.mode === 'reload') location.reload();
         } catch (e) { /* 静默：watcher 未启动时 404 很正常 */ }
