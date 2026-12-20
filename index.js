@@ -5692,6 +5692,7 @@ async function nqrDiscover() {
         const manifest = await nqrGetManifest(name, true);
         rows.push({
             name: name,
+            scope: (x && x.type === 'global') ? 'global' : 'local',
             display: (manifest && manifest.display_name) || name.split('/').pop(),
             version: (manifest && manifest.version) || '',
             manifest: manifest,
@@ -5754,6 +5755,15 @@ function nqrSetSrc(name, val) {
     else delete settings.hotSrc[key];
     try { saveSettingsDebounced(); } catch (e) { /* ignore */ }
 }
+function nqrScopeOf(name) {
+    const rows = Array.isArray(nqrState.rows) ? nqrState.rows : [];
+    const key = String(name || '');
+    for (let i = 0; i < rows.length; i++) {
+        if (String(rows[i].name) === key) return rows[i].scope || 'local';
+    }
+    return 'local';
+}
+
 async function nqrGitPull(name) {
     let c = null;
     try {
@@ -5761,19 +5771,31 @@ async function nqrGitPull(name) {
             ? window.SillyTavern.getContext() : null;
     } catch (e) { c = null; }
     if (!c || typeof c.getRequestHeaders !== 'function') throw new Error('酒馆接口不可用');
-    const body = { extensionName: nqrSrcKey(name) };
-    if (/^third-party\//.test(String(name))) body.global = true;
-    const res = await fetch('/api/extensions/update', {
-        method: 'POST',
-        headers: c.getRequestHeaders(),
-        body: JSON.stringify(body),
-    });
-    if (!res.ok) {
-        let t = '';
-        try { t = await res.text(); } catch (e) { t = ''; }
-        t = String(t || '').replace(/\s+/g, ' ').slice(0, 160);
-        throw new Error(t || ('HTTP ' + res.status));
+
+    const tryOnce = async function (isGlobal) {
+        const body = { extensionName: nqrSrcKey(name) };
+        if (isGlobal) body.global = true;
+        try {
+            const r = await fetch('/api/extensions/update', {
+                method: 'POST',
+                headers: c.getRequestHeaders(),
+                body: JSON.stringify(body),
+            });
+            if (r.ok) return null;
+            let t = '';
+            try { t = await r.text(); } catch (e) { t = ''; }
+            return { status: r.status, text: String(t || '').replace(/\s+/g, ' ').slice(0, 200) };
+        } catch (e) {
+            return { status: -1, text: String((e && e.message) || e) };
+        }
+    };
+
+    const first = (nqrScopeOf(name) === 'global');
+    let err = await tryOnce(first);
+    if (err && /does not exist|not exist|不存在|no such/i.test(err.text)) {
+        err = await tryOnce(!first);
     }
+    if (err) throw new Error(err.text || ('HTTP ' + err.status));
     return true;
 }
 
