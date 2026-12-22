@@ -78,7 +78,7 @@ import { saveSettingsDebounced } from '../../../../script.js';
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.16.0';
+const MODULE_VERSION = '1.18.1';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -498,7 +498,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.16.0';
+    var MODULE_VERSION = '1.18.1';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -558,6 +558,7 @@ var nqcArchive = (function(){
         if(!es[MODULE_NAME]) es[MODULE_NAME] = { notes:{} };
         if(!es[MODULE_NAME].notes) es[MODULE_NAME].notes = {};
         if(!es[MODULE_NAME].avatars) es[MODULE_NAME].avatars = {};
+        if(!es[MODULE_NAME].chatAvatarVideos) es[MODULE_NAME].chatAvatarVideos = {};
         if(!es[MODULE_NAME].pins) es[MODULE_NAME].pins = {};
         if(!es[MODULE_NAME].favorites) es[MODULE_NAME].favorites = {};
         if(!es[MODULE_NAME].locks) es[MODULE_NAME].locks = {};
@@ -570,9 +571,10 @@ var nqcArchive = (function(){
         if(!es[MODULE_NAME].chatPresetBindings) es[MODULE_NAME].chatPresetBindings = {};
         return es[MODULE_NAME];
     }
-    var settings = getSettings() || { notes:{}, avatars:{}, pins:{}, favorites:{}, locks:{}, personaBindings:{}, worldbookPlans:{}, worldbookActive:{}, chatWorldbookBindings:{}, presetPlans:{}, presetActive:{}, chatPresetBindings:{} };
+    var settings = getSettings() || { notes:{}, avatars:{}, chatAvatarVideos:{}, pins:{}, favorites:{}, locks:{}, personaBindings:{}, worldbookPlans:{}, worldbookActive:{}, chatWorldbookBindings:{}, presetPlans:{}, presetActive:{}, chatPresetBindings:{} };
     var notes = settings.notes;
     var avatars = settings.avatars;
+    var chatAvatarVideos = settings.chatAvatarVideos || {};
     var pins = settings.pins;
     var favorites = settings.favorites;
     var locks = settings.locks;
@@ -590,6 +592,7 @@ var nqcArchive = (function(){
         if(s !== settings){
             Object.keys(notes).forEach(function(k){ if(!s.notes[k]) s.notes[k] = notes[k]; });
             Object.keys(avatars).forEach(function(k){ if(!s.avatars[k]) s.avatars[k] = avatars[k]; });
+            Object.keys(chatAvatarVideos).forEach(function(k){ if(!s.chatAvatarVideos[k]) s.chatAvatarVideos[k] = chatAvatarVideos[k]; });
             Object.keys(pins).forEach(function(k){ if(!s.pins[k]) s.pins[k] = pins[k]; });
             Object.keys(favorites).forEach(function(k){ if(!s.favorites[k]) s.favorites[k] = favorites[k]; });
             Object.keys(locks).forEach(function(k){ if(!s.locks[k]) s.locks[k] = locks[k]; });
@@ -601,6 +604,7 @@ var nqcArchive = (function(){
             Object.keys(presetActive).forEach(function(k){ if(!s.presetActive[k]) s.presetActive[k] = presetActive[k]; });
             Object.keys(chatPresetBindings).forEach(function(k){ if(!s.chatPresetBindings[k]) s.chatPresetBindings[k] = chatPresetBindings[k]; });
             settings = s; notes = s.notes; avatars = s.avatars; pins = s.pins; favorites = s.favorites; locks = s.locks; personaBindings = s.personaBindings;
+            chatAvatarVideos = s.chatAvatarVideos || {};
             worldbookPlans = s.worldbookPlans; worldbookActive = s.worldbookActive; chatWorldbookBindings = s.chatWorldbookBindings;
             presetPlans = s.presetPlans; presetActive = s.presetActive; chatPresetBindings = s.chatPresetBindings;
         }
@@ -1343,6 +1347,59 @@ var nqcArchive = (function(){
     function setChatAvatar(avatar, fileName, dataUrl){ avatars[noteKey(avatar, fileName)] = dataUrl; ensureSettings(); saveSettings(); }
     function removeChatAvatar(avatar, fileName){ delete avatars[noteKey(avatar, fileName)]; ensureSettings(); saveSettings(); }
 
+    /* ---------- 存档动态头像：视频源放扩展本地库，设置里只留轻量标记 ---------- */
+    var CHAT_VIDEO_PREFIX = 'nqc-chatvid::';
+    var chatVideoUrlCache = {};   // noteKey -> 可播 URL
+    var chatVideoLoading = {};    // noteKey -> true，避免重复读库
+
+    function chatVideoStoreKey(avatar, fileName){ return CHAT_VIDEO_PREFIX + noteKey(avatar, fileName); }
+    function getChatVideoEntry(avatar, fileName){ return chatAvatarVideos[noteKey(avatar, fileName)] || null; }
+    function hasChatVideo(avatar, fileName){ return !!getChatVideoEntry(avatar, fileName); }
+    function setChatVideoEntry(avatar, fileName, entry){ chatAvatarVideos[noteKey(avatar, fileName)] = entry; ensureSettings(); saveSettings(); }
+    function removeChatVideoEntry(avatar, fileName){ delete chatAvatarVideos[noteKey(avatar, fileName)]; ensureSettings(); saveSettings(); }
+    function cachedChatVideoUrl(avatar, fileName){ return chatVideoUrlCache[noteKey(avatar, fileName)] || ''; }
+
+    function revokeChatVideoCache(avatar, fileName){
+        var k = noteKey(avatar, fileName);
+        var u = chatVideoUrlCache[k];
+        if(u && u.indexOf('blob:') === 0){ try{ URL.revokeObjectURL(u); }catch(e){} }
+        delete chatVideoUrlCache[k];
+    }
+
+    async function ensureChatVideoUrl(avatar, fileName){
+        var k = noteKey(avatar, fileName);
+        if(chatVideoUrlCache[k]) return chatVideoUrlCache[k];
+        var entry = getChatVideoEntry(avatar, fileName);
+        if(!entry) return '';
+        if(entry.url){ chatVideoUrlCache[k] = entry.url; return entry.url; }
+        if(chatVideoLoading[k]) return '';
+        var av = window.STAvatar;
+        if(!av || typeof av.getLocal !== 'function') return '';
+        chatVideoLoading[k] = true;
+        try{
+            var blob = await av.getLocal(chatVideoStoreKey(avatar, fileName));
+            if(blob && blob.size){
+                var u = URL.createObjectURL(blob);
+                chatVideoUrlCache[k] = u;
+                return u;
+            }
+        }catch(e){
+            console.warn('['+MODULE_NAME+'] 读取存档动态头像失败:', e);
+        }finally{
+            delete chatVideoLoading[k];
+        }
+        return '';
+    }
+
+    async function clearChatVideo(avatar, fileName){
+        var av = window.STAvatar;
+        revokeChatVideoCache(avatar, fileName);
+        removeChatVideoEntry(avatar, fileName);
+        if(av && typeof av.deleteLocal === 'function'){
+            try{ await av.deleteLocal(chatVideoStoreKey(avatar, fileName)); }catch(e){}
+        }
+    }
+
     function defaultAvatarUrl(avatar){
         var c = getContext();
         if(c && typeof c.getThumbnailUrl==='function'){
@@ -1485,13 +1542,37 @@ var nqcArchive = (function(){
             setTimeout(function(){ try{ applyAvatarToChat(ch.avatar, url); }catch(e){} }, 150);
         }
     }
+    function hasCurrentChatVideo(){
+        var c = currentCharacter();
+        if(!c || !c.avatar) return false;
+        var ctx = getContext();
+        if(!ctx || !ctx.chatId) return false;
+        return hasChatVideo(c.avatar, ctx.chatId + '.jsonl');
+    }
+    /* 进档后把本存档的动态头像源准备好，再让 Avatar+ 按 override 换成 video */
+    function prepareCurrentChatVideo(){
+        var c = currentCharacter();
+        var ctx = getContext();
+        if(!c || !c.avatar || !ctx || !ctx.chatId) return;
+        var fileName = ctx.chatId + '.jsonl';
+        if(!hasChatVideo(c.avatar, fileName)) return;
+        if(cachedChatVideoUrl(c.avatar, fileName)) return;
+        ensureChatVideoUrl(c.avatar, fileName).then(function(u){
+            if(!u) return;
+            try{
+                if(window.STAvatar && typeof window.STAvatar.refresh === 'function') window.STAvatar.refresh();
+            }catch(e){}
+        });
+    }
     function applyAvatarForCurrentChat(){
         var c = currentCharacter();
         if(!c || !c.avatar) return;
         var url = currentChatAvatarUrl();
-        if(!url) return;
+        var hasVid = hasCurrentChatVideo();
+        if(!url && !hasVid) return;
+        if(hasVid) prepareCurrentChatVideo();
         var gctx = getContext();
-        var key = ((gctx && gctx.chatId) || '') + '::' + url;
+        var key = ((gctx && gctx.chatId) || '') + '::' + (url || ('vid:' + c.avatar));
         var now = Date.now();
         if(__avatarGate.key === key){
             if(__avatarGate.runs >= 2) return;            /* 同档已全量补过，后续靠增量，不再扫全档 */
@@ -1668,6 +1749,82 @@ var nqcArchive = (function(){
         };
         input.click();
     }
+    /* 点存档头像：复用 Avatar+ 的「选图 / 裁剪 / 选视频」面板，结果只落到这个存档 */
+    function openChatAvatarEditor(avatar, chat, onApplied){
+        var fileName = chat.file_name;
+        var av = window.STAvatar;
+
+        if(!av || typeof av.openSink !== 'function'){
+            openAvatarPicker(async function(dataUrl){
+                setChatAvatar(avatar, fileName, dataUrl);
+                await clearChatVideo(avatar, fileName);
+                onApplied(dataUrl, false);
+            });
+            return;
+        }
+
+        var sink = {
+            state: function(){
+                if(hasChatVideo(avatar, fileName)) return '当前：该存档动态头像';
+                if(getChatAvatar(avatar, fileName)) return '当前：该存档独立头像';
+                return '当前：角色默认头像';
+            },
+            image: async function(blob){
+                var dataUrl = await fileToCompressedDataUrl(blob);
+                if(!dataUrl) throw new Error('图片读取失败');
+                setChatAvatar(avatar, fileName, dataUrl);
+                await clearChatVideo(avatar, fileName);
+                onApplied(dataUrl, false);
+            },
+            video: async function(blob){
+                var poster = null;
+                try{ poster = await av.posterOf(blob); }catch(e){ poster = null; }
+                var dataUrl = '';
+                if(poster){
+                    try{ dataUrl = await fileToCompressedDataUrl(poster); }catch(e){ dataUrl = ''; }
+                }
+                if(!dataUrl) throw new Error('无法读取视频首帧');
+                setChatAvatar(avatar, fileName, dataUrl);
+                var stored = false;
+                try{
+                    await av.saveLocal(chatVideoStoreKey(avatar, fileName), blob);
+                    stored = true;
+                }catch(e){
+                    console.warn('['+MODULE_NAME+'] 保存存档视频失败:', e);
+                }
+                revokeChatVideoCache(avatar, fileName);
+                if(!stored){
+                    removeChatVideoEntry(avatar, fileName);
+                    onApplied(dataUrl, false);
+                    throw new Error('视频保存失败，请重试');
+                }
+                setChatVideoEntry(avatar, fileName, { local: 1, size: blob.size });
+                onApplied(dataUrl, true);
+            },
+            url: async function(url){
+                if(/^data:video\//i.test(url) || /\.(mp4|webm|mov|m4v|ogv)(\?|#|$)/i.test(url)){
+                    revokeChatVideoCache(avatar, fileName);
+                    chatVideoUrlCache[noteKey(avatar, fileName)] = url;
+                    setChatVideoEntry(avatar, fileName, { url: url });
+                    removeChatAvatar(avatar, fileName);
+                    onApplied('', true);
+                    return;
+                }
+                setChatAvatar(avatar, fileName, url);
+                await clearChatVideo(avatar, fileName);
+                onApplied(url, false);
+            },
+            restore: async function(){
+                removeChatAvatar(avatar, fileName);
+                await clearChatVideo(avatar, fileName);
+                onApplied(null, false);
+            },
+        };
+
+        var who = avatar ? String(avatar).replace(/\.(png|jpe?g|webp|gif)$/i, '') : '角色';
+        av.openSink({ name: who + ' · 存档头像', label: '存档', sink: sink });
+    }
+
     function buildChatAvatar(chat, avatar){
         var btn = document.createElement('button');
         btn.type = 'button';
@@ -1678,6 +1835,7 @@ var nqcArchive = (function(){
         img.className = 'nqc-msg-avimg';
         img.alt = '';
         var custom = getChatAvatar(avatar, chat.file_name);
+        var hasVid = hasChatVideo(avatar, chat.file_name);
         img.src = custom || defaultAvatarUrl(avatar);
         if(!custom) img.classList.add('nqc-av-default');
         img.addEventListener('error', function(){
@@ -1696,11 +1854,12 @@ var nqcArchive = (function(){
         x.className = 'nqc-msg-avx';
         x.textContent = '×';
         x.title = '恢复角色默认头像';
-        x.style.display = custom ? '' : 'none';
+        x.style.display = (custom || hasVid) ? '' : 'none';
         btn.appendChild(x);
         x.addEventListener('click', function(ev){
             ev.stopPropagation();
             removeChatAvatar(avatar, chat.file_name);
+            clearChatVideo(avatar, chat.file_name);
             img.src = defaultAvatarUrl(avatar);
             img.classList.add('nqc-av-default');
             x.style.display = 'none';
@@ -1708,20 +1867,29 @@ var nqcArchive = (function(){
             if(isCurrentChat(avatar, chat.file_name)){
                 applyAvatarToChat(avatar, null);
                 syncForceAvatarToChatData(null);
+                try{
+                    if(window.STAvatar && typeof window.STAvatar.refresh === 'function') window.STAvatar.refresh();
+                }catch(e){}
             }
         });
 
         btn.addEventListener('click', function(){
-            openAvatarPicker(function(dataUrl){
-                setChatAvatar(avatar, chat.file_name, dataUrl);
-                img.src = dataUrl;
-                img.classList.remove('nqc-av-default');
-                x.style.display = '';
-                btn.title = '该存档已有专属头像，点击更换';
-                if(isCurrentChat(avatar, chat.file_name)){
-                    applyAvatarToChat(avatar, dataUrl);
-                    syncForceAvatarToChatData(dataUrl);
-                }
+            openChatAvatarEditor(avatar, chat, function(url, isVideo){
+                var hasAny = !!url || !!isVideo;
+                img.src = url || defaultAvatarUrl(avatar);
+                if(url) img.classList.remove('nqc-av-default');
+                else img.classList.add('nqc-av-default');
+                x.style.display = hasAny ? '' : 'none';
+                btn.title = hasAny ? '该存档已有专属头像，点击更换' : '为该存档设置专属头像';
+                if(!isCurrentChat(avatar, chat.file_name)) return;
+                applyAvatarToChat(avatar, url || null);
+                syncForceAvatarToChatData(url || null);
+                (async function(){
+                    if(isVideo) await ensureChatVideoUrl(avatar, chat.file_name);
+                    try{
+                        if(window.STAvatar && typeof window.STAvatar.refresh === 'function') window.STAvatar.refresh();
+                    }catch(e){}
+                })();
             });
         });
         return btn;
@@ -7546,6 +7714,38 @@ export async function destroy() {
     } catch (e) {}
 }
 
+/* ---------- 头像增强（原 nico-st-avatar-plus v1.7.5，已并入本扩展） ----------
+   一行代码装卸：注册「存档独立头像」为最高优先级来源，再加载 avatar-plus.js。
+   它负责裁剪 / 动态头像 / 长按 520ms / 右键 / 双击调位置，位置与缩放按存档隔离。 */
+let nqcAvatarPlusLoaded = false;
+function nqcMountAvatarPlus() {
+    if (nqcAvatarPlusLoaded) return;
+    nqcAvatarPlusLoaded = true;
+    /* 热更后旧的头像模块实例还挂在页面上，无法安全替换：版本不一致就整页刷新一次 */
+    if (window.__STAvatarPlusMounted && window.__STAvatarPlusMounted !== MODULE_VERSION) {
+        try { nqcToast('头像模块已更新，正在刷新…'); } catch (e) {}
+        setTimeout(function () { location.reload(); }, 900);
+        return;
+    }
+    window.NQCModuleVersion = MODULE_VERSION;
+    window.NQCAvatarOverride = function (mes) {
+        try {
+            if (!mes) return '';
+            var c = currentCharacter();
+            var ctx = getContext();
+            if (!c || !c.avatar || !ctx || !ctx.chatId) return '';
+            var fileName = ctx.chatId + '.jsonl';
+            var vid = cachedChatVideoUrl(c.avatar, fileName);
+            var img = getChatAvatar(c.avatar, fileName);
+            if (vid) return { src: vid, video: true };
+            return img ? { src: img, video: false } : '';
+        } catch (e) { return ''; }
+    };
+    let url = './avatar-plus.js';
+    try { url = new URL('./avatar-plus.js', import.meta.url).href + '?v=' + encodeURIComponent(MODULE_VERSION); } catch (e) { /* 退回相对路径 */ }
+    import(url).catch(function (e) { console.warn('[nqc-av] 头像增强脚本加载失败', e); });
+}
+
 export async function init() {
     console.log(`[${MODULE_NAME}] v${MODULE_VERSION} 初始化中...`);
 
@@ -7559,6 +7759,8 @@ export async function init() {
     // 存档区：DOM 已就绪，绑定刷新 / 筛选并挂载酒馆事件（数据在首次打开面板时才拉取）
     try { nqcArchive.init(); } catch (e) { console.warn('[nqc-arc] 存档区初始化失败（不影响快捷指令）', e); }
     nqcStartHotReload();
+    // 头像增强：裁剪器 / 动态头像 / 位置缩放（独立扩展已并入，无需再装 nico-st-avatar-plus）
+    try { nqcMountAvatarPlus(); } catch (e) { console.warn('[nqc-av] 头像增强挂载失败', e); }
     // 热更页：上次开过自动监视就接着盯（未开启时零请求）
     try { if (settings.hotAuto) nqrStartWatch(); } catch (e) { console.warn('[nqc-hot] 自动监视启动失败', e); }
     // 刚热更过自己：新面板直接停在热更页，方便确认结果
