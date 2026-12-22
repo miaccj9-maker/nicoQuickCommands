@@ -27,6 +27,22 @@ let pendingMode = null;
 let pendingFile = '';
 let timer = null;
 
+// 只有「真的会改变页面行为」的文件才值得触发：
+// .git 内部对象、node_modules、备份副本、日志等由 git 自动更新不停写入，
+// 之前放行会把整页刷成死循环。
+function ignored(full) {
+    const norm = String(full).split(path.sep).join('/');
+    if (!norm) return true;
+    if (norm === tokenFile.split(path.sep).join('/')) return true;
+    if (norm.indexOf('/.git/') >= 0 || norm.endsWith('/.git')) return true;
+    if (norm.indexOf('/node_modules/') >= 0) return true;
+    if (norm.indexOf('__pycache__') >= 0) return true;
+    if (/\.local\.bak\.[a-z0-9]+$/i.test(norm)) return true;
+    if (/\.(log|tmp|swp|swx)$/i.test(norm)) return true;
+    if (/\/\.DS_Store$/.test(norm)) return true;
+    return false;
+}
+
 function writeToken(mode, file) {
     const payload = {
         token: Date.now(),
@@ -67,7 +83,8 @@ for (const root of watchRoots) {
         fs.watch(root, { recursive: true }, (eventType, filename) => {
             if (!filename) return;
             const full = path.join(root, filename);
-            if (full === tokenFile || path.basename(full) === 'hot-reload.json') return;
+            if (path.basename(full) === 'hot-reload.json') return;
+            if (ignored(full)) return;
             const isSelf = full === selfDir || full.startsWith(selfDir + path.sep);
             schedule(isSelf ? 'self' : 'reload', full);
         });

@@ -3716,6 +3716,55 @@
     overflow-wrap: anywhere;
 }
 
+/* 扩展开关 / 删除：不用改代码、不用进酒馆设置页就能管扩展 */
+.nqc-hot-mg {
+    position: relative;
+    flex: 0 0 auto;
+    padding: 0 7px;
+    border-radius: 7px !important;
+    font-size: 9.5px;
+    line-height: 16px;
+    font-weight: 600;
+    color: #8e8e93;
+    background: rgba(120, 120, 128, 0.12);
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+/* 手机上一个 24x16 的胶囊太难点，往外扩一圈不可见热区 */
+.nqc-hot-mg::after {
+    content: '';
+    position: absolute;
+    inset: -9px -5px;
+}
+
+.nqc-hot-mg.is-off {
+    opacity: 0.45;
+    background: transparent;
+    box-shadow: inset 0 0 0 0.5px rgba(60, 60, 67, 0.2);
+}
+
+.nqc-hot-mg.is-del {
+    color: #ff453a;
+    background: rgba(255, 69, 58, 0.1);
+}
+
+#nqc-panel.night .nqc-hot-mg {
+    color: #aeaeb2;
+    background: rgba(255, 255, 255, 0.08);
+}
+
+#nqc-panel.night .nqc-hot-mg.is-off {
+    background: transparent;
+    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.18);
+}
+
+#nqc-panel.night .nqc-hot-mg.is-del {
+    color: #ff6961;
+    background: rgba(255, 105, 97, 0.14);
+}
 .nqc-hot-chip {
     flex: 0 0 auto;
     padding: 0 6px;

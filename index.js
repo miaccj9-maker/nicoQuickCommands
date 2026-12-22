@@ -74,11 +74,11 @@
  * 纯前端扩展，不修改 SillyTavern 核心代码；禁用或删除本扩展即可完全移除。
  */
 
-import { saveSettingsDebounced } from '../../../../script.js';
+import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../../../script.js';
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.18.1';
+const MODULE_VERSION = '1.18.2';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -498,7 +498,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.18.1';
+    var MODULE_VERSION = '1.18.2';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -6215,6 +6215,101 @@ function nqrStopWatch() {
 
 /* ---------- 第 4 页渲染 ---------- */
 
+/* ---------- 扩展开关 / 删除（不用改代码、不用进酒馆设置页） ---------- */
+
+// 当前插件自己的 id：从模块 URL 反解目录名，改名/换目录都跟着走
+const NQC_SELF_ID = (function () {
+    try {
+        const m = String(import.meta.url).match(/\/extensions\/third-party\/([^/?#]+)/);
+        if (m) return 'third-party/' + decodeURIComponent(m[1]);
+    } catch (e) { /* 忽略 */ }
+    return 'third-party/nicoQuickCommands-v1.6.0';
+})();
+
+function nqrIsDisabled(name) {
+    try {
+        const list = (extension_settings && extension_settings.disabledExtensions) || [];
+        return Array.prototype.indexOf.call(list, name) >= 0;
+    } catch (e) { return false; }
+}
+
+function nqrReloadSoon(tip, tone) {
+    nqrTip(tip, tone);
+    setTimeout(function () {
+        try { location.reload(); } catch (e) { /* 忽略 */ }
+    }, 1200);
+}
+
+// 点了立刻翻面，不用等刷新才知道点到了
+function nqrPaintToggle(name, off) {
+    try {
+        if (!nqcHotListEl) return;
+        const row = nqcHotListEl.querySelector('.nqc-hot-row[data-name="' + String(name).replace(/"/g, '\\"') + '"]');
+        const el = row ? row.querySelector('[data-mg="toggle"]') : null;
+        if (!el) return;
+        el.textContent = off ? '关' : '开';
+        el.classList.toggle('is-off', !!off);
+    } catch (e) { /* 反馈失败不影响主流程 */ }
+}
+
+async function nqrToggleExt(name, row) {
+    if (!name) return;
+    if (name === NQC_SELF_ID) { nqrTip('不能关闭当前插件自己', 'bad'); return; }
+    if (nqrState.busy) return;
+    nqrState.busy = true;
+    nqrMarkBusy(true);
+    const off = nqrIsDisabled(name);
+    const label = (row && row.display) || name.split('/').pop();
+    try {
+        if (!Array.isArray(extension_settings.disabledExtensions)) extension_settings.disabledExtensions = [];
+        if (off) {
+            extension_settings.disabledExtensions = extension_settings.disabledExtensions.filter((x) => x !== name);
+        } else if (extension_settings.disabledExtensions.indexOf(name) < 0) {
+            extension_settings.disabledExtensions.push(name);
+        }
+        if (typeof saveSettings === 'function') await saveSettings();
+        else saveSettingsDebounced();
+        nqrPaintToggle(name, !off);
+        nqrReloadSoon((off ? '已启用 ' : '已关闭 ') + label + ' · 正在刷新…', off ? 'ok' : 'bad');
+    } catch (e) {
+        nqrState.busy = false;
+        nqrMarkBusy(false);
+        nqrTip('切换失败：' + (e && e.message ? e.message : e), 'bad');
+    }
+}
+
+async function nqrDeleteExt(name, row) {
+    if (!name) return;
+    if (name === NQC_SELF_ID) { nqrTip('不能删除当前插件自己', 'bad'); return; }
+    if (nqrState.busy) return;
+    const short = String(name).replace(/^third-party\//, '');
+    const display = (row && row.display) || short;
+    const isGlobal = !!(row && row.scope === 'global');
+    const ask = window.confirm(
+        '删除扩展「' + display + '」？\n\n目录：' + short + '\n' +
+        (isGlobal ? '这是全局扩展，需要管理员权限。\n' : '') +
+        '整个目录会被直接删除，不能撤销。');
+    if (!ask) return;
+    nqrState.busy = true;
+    nqrMarkBusy(true);
+    try {
+        const res = await fetch('/api/extensions/delete', {
+            method: 'POST',
+            headers: getRequestHeaders(),
+            body: JSON.stringify({ extensionName: short, global: isGlobal }),
+        });
+        if (!res.ok) {
+            const txt = await res.text();
+            throw new Error(String(txt || ('HTTP ' + res.status)).slice(0, 90));
+        }
+        nqrReloadSoon('已删除 ' + display + ' · 正在刷新…', 'ok');
+    } catch (e) {
+        nqrState.busy = false;
+        nqrMarkBusy(false);
+        nqrTip('删除失败：' + (e && e.message ? e.message : e), 'bad');
+    }
+}
+
 function nqrGradeLabel(grade) {
     if (grade === 'full') return '热更';
     if (grade === 'css') return '仅样式';
@@ -6265,6 +6360,18 @@ function nqrRenderList() {
         srcBtn.setAttribute('data-src', '1');
         srcBtn.title = srcNow ? ('GitHub：' + srcNow + '（点击修改）') : '绑定 GitHub 仓库，绑好后点这一行会先拉取再热更';
         item.appendChild(srcBtn);
+        /* 开关 / 删除：不用改代码、不用开酒馆设置页，点完自动刷新一次 */
+        if (row.name !== NQC_SELF_ID) {
+            const off = nqrIsDisabled(row.name);
+            const pw = nqrEl('span', 'nqc-hot-mg' + (off ? ' is-off' : ''), off ? '关' : '开');
+            pw.setAttribute('data-mg', 'toggle');
+            pw.title = off ? '当前已禁用 · 点一下启用（点完自动刷新）' : '当前已启用 · 点一下禁用（点完自动刷新）';
+            item.appendChild(pw);
+            const del = nqrEl('span', 'nqc-hot-mg is-del', '删');
+            del.setAttribute('data-mg', 'delete');
+            del.title = '删除这个扩展的整个目录，不能撤销';
+            item.appendChild(del);
+        }
         item.appendChild(nqrEl('span', 'nqc-hot-act',
             row.grade === 'none' ? '刷新' : (row.grade === 'full' ? '更新' : '换样式')));
         frag.appendChild(item);
@@ -6314,6 +6421,14 @@ function nqcMountHotView() {
             const row = e.target && e.target.closest ? e.target.closest('.nqc-hot-row') : null;
             if (!row || !row.dataset.name) return;
             e.stopPropagation();
+            const mgHit = (e.target && e.target.closest) ? e.target.closest('[data-mg]') : null;
+            if (mgHit) {
+                const act = mgHit.getAttribute('data-mg');
+                const rowData = nqrState.rows.find((r) => r.name === row.dataset.name);
+                if (act === 'toggle') nqrToggleExt(row.dataset.name, rowData);
+                else if (act === 'delete') nqrDeleteExt(row.dataset.name, rowData);
+                return;
+            }
             const srcHit = (e.target && e.target.closest) ? e.target.closest('[data-src]') : null;
             if (srcHit) {
                 const cur = nqrSrcOf(row.dataset.name);
