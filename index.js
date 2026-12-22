@@ -674,6 +674,17 @@ var nqcArchive = (function(){
     /* ---------- 性能：把可延后的重活挪出「切档瞬间」 ----------
        大档切换时主线程被渲染占满，任何同步的全量扫描 / 网络预热都会直接变成卡顿；
        这里统一走 requestIdleCallback（不支持则退回 setTimeout），行为不变、只是晚一点做。 */
+    function nqcIdleWait(timeout){
+        return new Promise(function(res){
+            var done = false;
+            var fin = function(){ if(done) return; done = true; res(); };
+            try{
+                if(typeof window.requestIdleCallback === 'function'){ window.requestIdleCallback(fin, { timeout: timeout || 600 }); return; }
+            }catch(e){}
+            var t = setTimeout(fin, 40); timers.push(t);
+        });
+    }
+    var wbSelfWriteUntil = 0;    // 我们自己正在写世界书的窗口，期间收到的改写事件不算「外部改写」
     function nqcIdle(fn, timeout){
         var run = function(){ try{ fn(); }catch(e){ console.warn('[nqc-perf] 延后任务失败', e); } };
         try{
@@ -2240,8 +2251,12 @@ var nqcArchive = (function(){
             }
         });
         if(changed){
-            if(typeof m.saveWorldInfo === 'function') await m.saveWorldInfo(plan.world, data, true);
-            else throw new Error('世界书保存接口不可用');
+            if(typeof m.saveWorldInfo !== 'function') throw new Error('世界书保存接口不可用');
+            // 写盘会把整本世界书回写并广播事件（编辑器与其它扩展跟着重渲染）：
+            // 先等主线程闲下来再写，切档那一瞬就不跟整档渲染抢时间
+            await nqcIdleWait(700);
+            wbSelfWriteUntil = Date.now() + 2500;
+            await m.saveWorldInfo(plan.world, data, true);
             // 只有编辑器此刻正看着这本世界书时才刷新编辑器，避免抢走用户正在看的另一本
             if(editorWorldName() === plan.world && typeof m.reloadEditor === 'function'){
                 try{ m.reloadEditor(plan.world, true); }catch(e){}
@@ -2745,6 +2760,30 @@ var nqcArchive = (function(){
     }
 
     /* ---------- 预设方案（Chat Completion / Prompt 开关） ---------- */
+    /* 切预设后 prompt_order 是异步拉取的：等它落定，但不是死等，也不是等不到就判失败 */
+    function ppWaitOrder(plan, ms){
+        var entries = (plan && plan.entries) ? plan.entries : {};
+        var ids = Object.keys(entries);
+        var hitNow = function(){
+            var e = ppOrderEntry();
+            if(!e || !Array.isArray(e.order) || !e.order.length) return false;
+            if(!ids.length) return true;
+            for(var i=0;i<e.order.length;i++){
+                if(e.order[i] && Object.prototype.hasOwnProperty.call(entries, e.order[i].identifier)) return true;
+            }
+            return false;
+        };
+        if(hitNow()) return Promise.resolve(true);
+        var deadline = Date.now() + (Math.max(200, ms || 1500));
+        return new Promise(function(res){
+            var tick = function(){
+                if(hitNow()) return res(true);
+                if(Date.now() >= deadline) return res(false);
+                var t = setTimeout(tick, 70); timers.push(t);
+            };
+            var t0 = setTimeout(tick, 70); timers.push(t0);
+        });
+    }
     function ppSleep(ms){
         return new Promise(function(resolve){ setTimeout(resolve, ms); });
     }
@@ -2848,12 +2887,14 @@ var nqcArchive = (function(){
     function ppSyncRows(order){
         try{
             var rows = document.querySelectorAll('#completion_prompt_manager_list .completion_prompt_manager_prompt');
+            var seenRows = 0;
             Array.prototype.forEach.call(rows, function(row){
                 var id = row.dataset ? row.dataset.pmIdentifier : '';
                 if(!id) return;
                 var item = null;
                 for(var i=0;i<order.length;i++){ if(order[i] && order[i].identifier === id){ item = order[i]; break; } }
                 if(!item) return;
+                seenRows++;
                 var on = !!item.enabled;
                 row.classList.toggle('completion_prompt_manager_prompt_disabled', !on);
                 var t = row.querySelector('.prompt-manager-toggle-action');
@@ -2862,7 +2903,8 @@ var nqcArchive = (function(){
                     t.classList.toggle('fa-toggle-off', !on);
                 }
             });
-        }catch(e){}
+            return seenRows;
+        }catch(e){ return 0; }
     }
     function ppSwitchPreset(name){
         var sel = document.getElementById('settings_preset_openai');
@@ -2933,22 +2975,18 @@ var nqcArchive = (function(){
                 // 切换预设会重新拉取并写入 prompt_order，等到方案里的条目出现再落开关
                 var waited = 0;
                 var entriesPlan = plan.entries || {};
-                while(waited < 800){
-                    var probe = ppOrderEntry();
-                    var hit = probe && Array.isArray(probe.order) && probe.order.some(function(it){
-                        return it && Object.prototype.hasOwnProperty.call(entriesPlan, it.identifier);
-                    });
-                    if(hit) break;
-                    await ppSleep(80);
-                    waited += 80;
-                }
+                await ppWaitOrder(plan, 1500);
             }
         }
         var orderEntry = ppOrderEntry();
-        if(!orderEntry || !Array.isArray(orderEntry.order)) throw new Error('当前预设没有 Prompt 顺序');
-        var order = orderEntry.order;
+        var order = (orderEntry && Array.isArray(orderEntry.order)) ? orderEntry.order : null;
         var entries = plan.entries || {};
-        if(!order.length && Object.keys(entries).length) throw new Error('当前预设没有 Prompt 顺序');
+        if(!order || !order.length){
+            // 预设条目还没加载出来：不是「方案错了」，只是「还没轮到」。
+            // 旧版在这里直接抛错，整条绑定当场失败，用户看到的就是「预设方案绑不上」。
+            if(Object.keys(entries).length) schedulePresetApply();
+            return 0;
+        }
         var changed = 0;
         order.forEach(function(item){
             if(!item || !Object.prototype.hasOwnProperty.call(entries, item.identifier)) return;
@@ -2959,11 +2997,15 @@ var nqcArchive = (function(){
             }
         });
         if(changed){
-            ppSyncRows(order);
-            try{
-                var m = await ensurePresetModule();
-                if(m && m.promptManager){ try{ m.promptManager.render(false); }catch(e){} }
-            }catch(e){}
+            var syncedRows = ppSyncRows(order);
+            if(!syncedRows){
+                // 只有设置面板没开过、行根本没渲染时，才需要整表重绘；而且放到空闲时做
+                nqcIdle(function(){
+                    ensurePresetModule().then(function(mm){
+                        try{ if(mm && mm.promptManager) mm.promptManager.render(false); }catch(e){}
+                    }).catch(function(){});
+                }, 900);
+            }
             try{
                 var c = getContext();
                 if(c && typeof c.saveSettingsDebounced === 'function') c.saveSettingsDebounced();
@@ -3695,7 +3737,7 @@ var nqcArchive = (function(){
             var changed = await applyPresetPlan(plan, { silent:true });
             presetActive[b.preset] = b.planId;
             saveSettings();
-            refreshPresetBar(true);
+            refreshPresetBar(false);
             if(changed && !(opts && opts.silent)) nqcToast('已应用预设方案「' + presetPlanName(plan) + '」');
             return changed;
         }catch(e){
@@ -3966,7 +4008,7 @@ var nqcArchive = (function(){
             worldbookActive[b.world] = b.planId;
             wbAppliedStamp[b.world] = { planId: b.planId, ver: wbWorldVer };
             saveSettings();
-            if(wbBarWorld === b.world) refreshWorldbookBar(true);
+            if(wbBarWorld === b.world) refreshWorldbookBar(false);
             if(changed && !(opts && opts.silent)) nqcToast('已应用世界书方案「' + planNameOf(plan) + '」');
             return changed;
         }catch(e){
@@ -4024,7 +4066,12 @@ var nqcArchive = (function(){
             var refreshBtn = document.getElementById('world_refresh');
             if(refreshBtn) refreshBtn.addEventListener('click', function(){ setTimeout(function(){ refreshWorldbookBar(false); }, 120); });
             onEvent('WORLDINFO_UPDATED', function(name){
-                // 世界书被改写：之前记住的「方案已应用」全部作废，下次切档会重新核对
+                // 世界书被改写：之前记住的「方案已应用」全部作废，下次切档会重新核对。
+                // 自己刚写下去的那一次不算——否则每切一次档都判定「需要重新应用」，反复读盘写盘
+                if(Date.now() < wbSelfWriteUntil){
+                    if(!wbBarWorld || name === wbBarWorld) refreshWorldbookBar(false);
+                    return;
+                }
                 wbWorldVer++;
                 if(!wbBarWorld || name === wbBarWorld) refreshWorldbookBar(false);
             });
@@ -4288,11 +4335,15 @@ var nqcArchive = (function(){
             // 专属头像的全量扫描挪到 idle，切档瞬间只动状态、不扫全档 DOM
             scheduleAvatarScan();
             // 人设 / 世界书 / 预设三件事互不依赖：并行收尾，避免串行等待叠加（各自已满足时会直接跳过）
-            await Promise.all([
+            var bindsAll = Promise.all([
                 applyPersonaBinding(avatar, fileName).catch(function(e){ console.warn('[nqc-persona] 绑定应用失败', e); }),
                 applyWorldbookBinding(avatar, fileName, { silent:true }).catch(function(e){ console.warn('[nqc-wb] 绑定应用失败', e); }),
                 applyPresetBinding(avatar, fileName, { silent:true }).catch(function(e){ console.warn('[nqc-pp] 绑定应用失败', e); })
             ]);
+            // 这三件事在后台继续跑，但「已加载存档」和切换锁最多等 0.9 秒：
+            // 一本大世界书写盘、或切预设后重新拉 prompt_order，都能把收尾拖上好几秒，
+            // 那几秒里面板按钮全无反应，用户感觉就是「切存档卡死」。
+            await Promise.race([bindsAll, new Promise(function(res){ var t = setTimeout(res, 900); timers.push(t); })]);
             nqcToast('已加载存档');
         }catch(e){
             console.error('['+MODULE_NAME+'] 加载存档失败:', e);
@@ -4595,6 +4646,8 @@ var nqcArchive = (function(){
         for(var i=0;i<rows.length;i++){
             var row = rows[i];
             var isCur = !!current && row.dataset.avatar === curAvatar && stripJsonl(row.dataset.file) === current;
+            var wasCur = row.classList.contains('nqc-cur');
+            if(wasCur === isCur && (!isCur || row.querySelector('.nqc-msg-badge'))) continue;
             row.classList.toggle('nqc-cur', !!isCur);
             var badge = row.querySelector('.nqc-msg-badge');
             if(isCur && !badge){
