@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.18.4';
+const MODULE_VERSION = '1.18.5';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -498,7 +498,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.18.4';
+    var MODULE_VERSION = '1.18.5';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -6283,20 +6283,30 @@ async function nqrCallHook(name, manifest, which) {
     }
 }
 
-// 停用：有退场钩子就当场退出；样式一律摘掉，免得界面还留着旧样子
+// 停用：有退场钩子就当场退出；样式一律摘掉，再把这次开机时它新插进来的顶层节点收走
 async function nqrExtDown(name, manifest) {
     const ran = await nqrCallHook(name, manifest, 'disable');
     nqrExtStyles(name).forEach(function (l) { try { l.remove(); } catch (e) { /* 忽略 */ } });
     const sc = nqrExtScript(name);
     if (sc) { try { sc.remove(); } catch (e) { /* 忽略 */ } }
     NQR_MANUAL_LIVE.delete(name);
-    return ran;
+    const trail = NQR_DOM_TRAIL.get(name) || [];
+    trail.forEach(function (el) {
+        try { if (el && el.parentNode) el.parentNode.removeChild(el); } catch (e) { /* 忽略 */ }
+    });
+    NQR_DOM_TRAIL.delete(name);
+    return { hooked: ran, cleared: trail.length };
 }
 
-// 启用：先补样式，再拉模块；有 activate 就点它，没有就靠模块首次执行
+// 开的时候记一下它往 body/head 顶层插了什么，关的时候好收回去
+const NQR_DOM_TRAIL = new Map();
+
+// 启用：先补样式，再用和酒馆一样的 <script type=module> 把它拉起来
+// 之前用 import() 是错的——那样页面上没有节点，之后想停根本无从下手
 async function nqrExtUp(name, manifest) {
     const u = nqrExtUrls(name, manifest);
-    if (u.css) {
+    if (!u.js) return false;
+    if (nqrExtStyles(name).length === 0 && u.css) {
         const link = document.createElement('link');
         link.rel = 'stylesheet';
         link.type = 'text/css';
@@ -6304,25 +6314,40 @@ async function nqrExtUp(name, manifest) {
         link.setAttribute('data-nqc-mgr', '1');
         document.head.appendChild(link);
     }
-    if (!u.js) return false;
-    const firstLoad = !nqrExtLive(name);
-    let mod = null;
-    try {
-        mod = await import(new URL(u.js, location.origin).href);
-    } catch (e) {
-        console.warn('[nqc-mgr] 加载失败：' + name, e);
-        return false;
-    }
+    if (nqrExtScript(name)) return true;
+    const bodyBefore = new Set(Array.prototype.slice.call(document.body.children));
+    const headBefore = new Set(Array.prototype.slice.call(document.head.children));
+    const loaded = await new Promise(function (resolve) {
+        const s = document.createElement('script');
+        s.type = 'module';
+        s.src = u.js;
+        s.setAttribute('data-nqc-mgr', '1');
+        let done = false;
+        const fin = function (ok) { if (done) return; done = true; resolve(ok); };
+        s.addEventListener('load', function () { fin(true); });
+        s.addEventListener('error', function () { try { s.remove(); } catch (e) { /* 忽略 */ } fin(false); });
+        document.head.appendChild(s);
+        setTimeout(function () { fin(!!nqrExtScript(name)); }, 5000);
+    });
+    if (!loaded) return false;
+    NQR_MANUAL_LIVE.add(name);
+    // 酒馆加载完脚本还会再点一次 activate 钩子，这里保持一致
     if (manifest && manifest.hooks && manifest.hooks.activate) {
-        const ok = await nqrCallHook(name, manifest, 'activate');
-        if (ok) NQR_MANUAL_LIVE.add(name);
-        return ok;
+        await nqrCallHook(name, manifest, 'activate');
     }
-    if (firstLoad && mod) {
-        NQR_MANUAL_LIVE.add(name);
-        return true;
-    }
-    return false;
+    // 有些扩展是延后往页面挂东西的，等一下再收样式和节点
+    const collect = function () {
+        const added = [];
+        Array.prototype.slice.call(document.body.children).forEach(function (el) {
+            if (!bodyBefore.has(el)) added.push(el);
+        });
+        Array.prototype.slice.call(document.head.children).forEach(function (el) {
+            if (!headBefore.has(el) && !el.hasAttribute('data-nqc-mgr')) added.push(el);
+        });
+        if (added.length) NQR_DOM_TRAIL.set(name, added);
+    };
+    setTimeout(collect, 1200);
+    return true;
 }
 
 // 点了立刻翻面，不用等刷新才知道点到了
@@ -6359,13 +6384,15 @@ async function nqrToggleExt(name, row) {
             nqrTip(ok ? ('已启用 ' + label + ' · 当场生效')
                 : ('已启用 ' + label + '，但它没有启动钩子，刷新一次才真正起来'), ok ? 'ok' : 'bad');
         } else {
-            const ran = await nqrExtDown(name, manifest);
+            const r = await nqrExtDown(name, manifest);
             if (extension_settings.disabledExtensions.indexOf(name) < 0) extension_settings.disabledExtensions.push(name);
             if (typeof saveSettings === 'function') await saveSettings();
             else saveSettingsDebounced();
             nqrPaintToggle(name, true);
-            nqrTip(ran ? ('已关闭 ' + label + ' · 当场退出')
-                : ('已关闭 ' + label + '，它没有退场钩子，刷新一次才彻底停'), ran ? 'ok' : 'bad');
+            const msg = r.hooked ? ('已关闭 ' + label + ' · 当场退出')
+                : (r.cleared ? ('已关闭 ' + label + ' · 界面已收走，后台还留着一点，重进页面就干净了')
+                    : ('已关闭 ' + label + ' · 重进页面就不再加载'));
+            nqrTip(msg, 'ok');
         }
     } catch (e) {
         nqrTip('切换失败：' + (e && e.message ? e.message : e), 'bad');
