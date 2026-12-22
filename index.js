@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.18.2';
+const MODULE_VERSION = '1.18.3';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -498,7 +498,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.18.2';
+    var MODULE_VERSION = '1.18.3';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -6233,11 +6233,96 @@ function nqrIsDisabled(name) {
     } catch (e) { return false; }
 }
 
-function nqrReloadSoon(tip, tone) {
-    nqrTip(tip, tone);
-    setTimeout(function () {
-        try { location.reload(); } catch (e) { /* 忽略 */ }
-    }, 1200);
+/* 不刷新的启用 / 停用：照酒馆自己的加载方式补模块与样式，再点它的 hook */
+const NQR_MANUAL_LIVE = new Set();
+
+function nqrExtUrls(name, manifest) {
+    const mf = manifest || {};
+    const base = '/scripts/extensions/' + name + '/';
+    return {
+        base: base,
+        js: typeof mf.js === 'string' && mf.js ? base + mf.js : '',
+        css: typeof mf.css === 'string' && mf.css ? base + mf.css : '',
+    };
+}
+
+function nqrExtScript(name) {
+    const base = '/scripts/extensions/' + name + '/';
+    const nodes = Array.prototype.slice.call(document.querySelectorAll('script[type="module"]'));
+    for (let i = 0; i < nodes.length; i++) {
+        if (String(nodes[i].getAttribute('src') || '').indexOf(base) >= 0) return nodes[i];
+    }
+    return null;
+}
+
+function nqrExtStyles(name) {
+    const base = '/scripts/extensions/' + name + '/';
+    return Array.prototype.slice.call(document.querySelectorAll('link[rel="stylesheet"]')).filter(function (l) {
+        return String(l.getAttribute('href') || '').indexOf(base) >= 0;
+    });
+}
+
+function nqrExtLive(name) {
+    return !!nqrExtScript(name) || NQR_MANUAL_LIVE.has(name);
+}
+
+async function nqrCallHook(name, manifest, which) {
+    const mf = manifest || {};
+    const fnName = mf.hooks && typeof mf.hooks === 'object' ? mf.hooks[which] : '';
+    if (!fnName || typeof fnName !== 'string') return false;
+    const u = nqrExtUrls(name, mf);
+    if (!u.js) return false;
+    try {
+        const mod = await import(new URL(u.js, location.origin).href);
+        if (!mod || typeof mod[fnName] !== 'function') return false;
+        await mod[fnName]();
+        return true;
+    } catch (e) {
+        console.warn('[nqc-mgr] ' + which + ' 失败：' + name, e);
+        return false;
+    }
+}
+
+// 停用：有退场钩子就当场退出；样式一律摘掉，免得界面还留着旧样子
+async function nqrExtDown(name, manifest) {
+    const ran = await nqrCallHook(name, manifest, 'disable');
+    nqrExtStyles(name).forEach(function (l) { try { l.remove(); } catch (e) { /* 忽略 */ } });
+    const sc = nqrExtScript(name);
+    if (sc) { try { sc.remove(); } catch (e) { /* 忽略 */ } }
+    NQR_MANUAL_LIVE.delete(name);
+    return ran;
+}
+
+// 启用：先补样式，再拉模块；有 activate 就点它，没有就靠模块首次执行
+async function nqrExtUp(name, manifest) {
+    const u = nqrExtUrls(name, manifest);
+    if (u.css) {
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.type = 'text/css';
+        link.href = u.css;
+        link.setAttribute('data-nqc-mgr', '1');
+        document.head.appendChild(link);
+    }
+    if (!u.js) return false;
+    const firstLoad = !nqrExtLive(name);
+    let mod = null;
+    try {
+        mod = await import(new URL(u.js, location.origin).href);
+    } catch (e) {
+        console.warn('[nqc-mgr] 加载失败：' + name, e);
+        return false;
+    }
+    if (manifest && manifest.hooks && manifest.hooks.activate) {
+        const ok = await nqrCallHook(name, manifest, 'activate');
+        if (ok) NQR_MANUAL_LIVE.add(name);
+        return ok;
+    }
+    if (firstLoad && mod) {
+        NQR_MANUAL_LIVE.add(name);
+        return true;
+    }
+    return false;
 }
 
 // 点了立刻翻面，不用等刷新才知道点到了
@@ -6258,23 +6343,35 @@ async function nqrToggleExt(name, row) {
     if (nqrState.busy) return;
     nqrState.busy = true;
     nqrMarkBusy(true);
+    // 自己动的文件也算「外部改动」，把哨兵这几秒的 reload 吞掉，避免刚点完就整页刷新
+    nqrState.pullGuardUntil = Date.now() + 12000;
     const off = nqrIsDisabled(name);
+    const manifest = (row && row.manifest) || {};
     const label = (row && row.display) || name.split('/').pop();
     try {
         if (!Array.isArray(extension_settings.disabledExtensions)) extension_settings.disabledExtensions = [];
         if (off) {
+            const ok = await nqrExtUp(name, manifest);
             extension_settings.disabledExtensions = extension_settings.disabledExtensions.filter((x) => x !== name);
-        } else if (extension_settings.disabledExtensions.indexOf(name) < 0) {
-            extension_settings.disabledExtensions.push(name);
+            if (typeof saveSettings === 'function') await saveSettings();
+            else saveSettingsDebounced();
+            nqrPaintToggle(name, false);
+            nqrTip(ok ? ('已启用 ' + label + ' · 当场生效')
+                : ('已启用 ' + label + '，但它没有启动钩子，刷新一次才真正起来'), ok ? 'ok' : 'bad');
+        } else {
+            const ran = await nqrExtDown(name, manifest);
+            if (extension_settings.disabledExtensions.indexOf(name) < 0) extension_settings.disabledExtensions.push(name);
+            if (typeof saveSettings === 'function') await saveSettings();
+            else saveSettingsDebounced();
+            nqrPaintToggle(name, true);
+            nqrTip(ran ? ('已关闭 ' + label + ' · 当场退出')
+                : ('已关闭 ' + label + '，它没有退场钩子，刷新一次才彻底停'), ran ? 'ok' : 'bad');
         }
-        if (typeof saveSettings === 'function') await saveSettings();
-        else saveSettingsDebounced();
-        nqrPaintToggle(name, !off);
-        nqrReloadSoon((off ? '已启用 ' : '已关闭 ') + label + ' · 正在刷新…', off ? 'ok' : 'bad');
     } catch (e) {
+        nqrTip('切换失败：' + (e && e.message ? e.message : e), 'bad');
+    } finally {
         nqrState.busy = false;
         nqrMarkBusy(false);
-        nqrTip('切换失败：' + (e && e.message ? e.message : e), 'bad');
     }
 }
 
@@ -6292,7 +6389,10 @@ async function nqrDeleteExt(name, row) {
     if (!ask) return;
     nqrState.busy = true;
     nqrMarkBusy(true);
+    nqrState.pullGuardUntil = Date.now() + 12000;
     try {
+        // 先让它当场退场，再删目录：否则删完代码还在内存里跑
+        await nqrExtDown(name, (row && row.manifest) || {});
         const res = await fetch('/api/extensions/delete', {
             method: 'POST',
             headers: getRequestHeaders(),
@@ -6302,11 +6402,18 @@ async function nqrDeleteExt(name, row) {
             const txt = await res.text();
             throw new Error(String(txt || ('HTTP ' + res.status)).slice(0, 90));
         }
-        nqrReloadSoon('已删除 ' + display + ' · 正在刷新…', 'ok');
+        if (Array.isArray(extension_settings.disabledExtensions)) {
+            extension_settings.disabledExtensions = extension_settings.disabledExtensions.filter((x) => x !== name);
+        }
+        nqrState.rows = nqrState.rows.filter((r) => r.name !== name);
+        NQR_MANUAL_LIVE.delete(name);
+        nqrRenderList();
+        nqrTip('已删除 ' + display + ' · 目录已移除，当场生效', 'ok');
     } catch (e) {
+        nqrTip('删除失败：' + (e && e.message ? e.message : e), 'bad');
+    } finally {
         nqrState.busy = false;
         nqrMarkBusy(false);
-        nqrTip('删除失败：' + (e && e.message ? e.message : e), 'bad');
     }
 }
 
