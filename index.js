@@ -7054,6 +7054,7 @@ const handlers = {
         startX = touch.clientX;
         startY = touch.clientY;
         isEdgeTouch = startX <= EDGE_WIDTH; // 左边缘触发
+        if (isEdgeTouch) nqcArmOn(e.target); // 文字/输入框上起手也稳住，避免被选词手势掐断
     },
     tm(e) {
         if (isOpen) { nqcCloseSwipeMove(e); return; }
@@ -7066,8 +7067,9 @@ const handlers = {
                 const diffX = touch.clientX - startX; // 向右滑为正
                 const diffY = Math.abs(startY - touch.clientY);
                 if (diffX > SWIPE_THRESHOLD && diffX > diffY) {
-                    openPanel();
                     isEdgeTouch = false;
+                    nqcArmOff();
+                    openPanel();
                 }
             } catch (err) {
                 console.warn('[nqc] 唤出面板失败', err);
@@ -7108,8 +7110,103 @@ const handlers = {
     te() {
         csActive = false;
         csDir = 0;
+        nqcArmOff();
     },
 };
+
+// ========== 边缘起手稳固（v1.17.3）：在文字 / 输入框上起手也能稳定唤出 ==========
+// 以往在聊天气泡的文字、输入框上起手时，浏览器会把这一下当成「选文字 / 光标拖动」，
+// touchmove 中途被 touchcancel 掐掉，手势就唤不出来；头像、空白处没有这个问题。
+// 处理：边缘起手那一刻，只给起手元素临时 touch-action:pan-y（放行竖向滚动、按住横向），
+// 非可编辑元素再补一层 user-select:none；抬手/超时立刻还原，不改动输入框的选区与点击。
+let nqcArmEl = null;
+let nqcArmPrev = null;
+let nqcArmTimer = 0;
+
+function nqcIsEditable(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = (el.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    try { if (el.isContentEditable) return true; } catch (e) {}
+    return false;
+}
+function nqcArmKeep() {
+    clearTimeout(nqcArmTimer);
+    nqcArmTimer = setTimeout(nqcArmOff, 1200);
+}
+function nqcArmOn(el) {
+    if (!el || el.nodeType !== 1) return;
+    if (nqcArmEl === el) { nqcArmKeep(); return; }
+    nqcArmOff();
+    nqcArmEl = el;
+    nqcArmPrev = {
+        ta: el.style.touchAction || '',
+        us: el.style.getPropertyValue('-webkit-user-select') || '',
+        us2: el.style.userSelect || ''
+    };
+    try {
+        el.style.touchAction = 'pan-y';
+        if (!nqcIsEditable(el)) {
+            el.style.setProperty('-webkit-user-select', 'none');
+            el.style.userSelect = 'none';
+        }
+    } catch (e) {}
+    nqcArmKeep();
+}
+function nqcArmOff() {
+    clearTimeout(nqcArmTimer);
+    nqcArmTimer = 0;
+    const el = nqcArmEl, prev = nqcArmPrev;
+    nqcArmEl = null;
+    nqcArmPrev = null;
+    if (!el || !prev) return;
+    try {
+        el.style.touchAction = prev.ta;
+        if (prev.us) el.style.setProperty('-webkit-user-select', prev.us);
+        else el.style.removeProperty('-webkit-user-select');
+        el.style.userSelect = prev.us2;
+    } catch (e) {}
+}
+
+// pointer 兜底：即使 touch 序列被浏览器的滚动/选词取消，pointer + 指针捕获仍能把这一下收完
+let nqcArmPid = null;
+let nqcArmPX = 0;
+let nqcArmPY = 0;
+let nqcArmGrab = null;
+
+function nqcArmPd(e) {
+    if (isOpen) return;
+    if (e.pointerType === 'mouse') return; // 鼠标走原有 mousedown 逻辑
+    if (!e.isPrimary) return;
+    if (e.clientX > EDGE_WIDTH) return;
+    nqcArmOn(e.target);
+    nqcArmPid = e.pointerId;
+    nqcArmPX = e.clientX;
+    nqcArmPY = e.clientY;
+    nqcArmGrab = e.target;
+    try { e.target.setPointerCapture(e.pointerId); } catch (err) {}
+}
+function nqcArmPm(e) {
+    if (nqcArmPid === null || e.pointerId !== nqcArmPid) return;
+    if (isOpen) { nqcArmPu(); return; }
+    nqcArmKeep();
+    const dx = e.clientX - nqcArmPX;
+    const dy = e.clientY - nqcArmPY;
+    if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+    if (Math.abs(dy) > Math.abs(dx)) { nqcArmPu(); return; } // 竖滑：还给页面滚动
+    if (dx > SWIPE_THRESHOLD * 0.8 && dx > Math.abs(dy)) {
+        nqcArmPu();
+        openPanel();
+    }
+}
+function nqcArmPu() {
+    if (nqcArmGrab && nqcArmPid !== null) {
+        try { nqcArmGrab.releasePointerCapture(nqcArmPid); } catch (e) {}
+    }
+    nqcArmPid = null;
+    nqcArmGrab = null;
+    nqcArmOff();
+}
 
 function bindGesture() {
     // 防御：先移除旧句柄，确保多轮 init / 热重载不叠加监听
@@ -7123,6 +7220,12 @@ function bindGesture() {
         doc.removeEventListener('mousedown', h.md);
         doc.removeEventListener('mousemove', h.mm);
         doc.removeEventListener('mouseup', h.mu);
+        if (h.pd) {
+            doc.removeEventListener('pointerdown', h.pd, true);
+            doc.removeEventListener('pointermove', h.pm, true);
+            doc.removeEventListener('pointerup', h.pu, true);
+            doc.removeEventListener('pointercancel', h.pu, true);
+        }
     }
     doc._nqcHandlers = handlers;
     // 全部 passive: true，杜绝阻塞主渲染线程
@@ -7133,6 +7236,17 @@ function bindGesture() {
     doc.addEventListener('mousedown', handlers.md, { passive: true });
     doc.addEventListener('mousemove', handlers.mm, { passive: true });
     doc.addEventListener('mouseup', handlers.mu, { passive: true });
+    // pointer 兜底（捕获阶段，避免主题在冒泡阶段 stopPropagation 掉）
+    if (window.PointerEvent) {
+        doc.addEventListener('pointerdown', nqcArmPd, { capture: true, passive: true });
+        doc.addEventListener('pointermove', nqcArmPm, { capture: true, passive: true });
+        doc.addEventListener('pointerup', nqcArmPu, { capture: true, passive: true });
+        doc.addEventListener('pointercancel', nqcArmPu, { capture: true, passive: true });
+        // 记录了句柄，热重载 / 多轮 init 才能干净解绑
+        doc._nqcHandlers.pd = nqcArmPd;
+        doc._nqcHandlers.pm = nqcArmPm;
+        doc._nqcHandlers.pu = nqcArmPu;
+    }
 }
 
 // ========== 收起：点面板外 / 面板内左滑 ==========
