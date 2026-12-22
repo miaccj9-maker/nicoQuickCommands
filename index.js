@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.18.3';
+const MODULE_VERSION = '1.18.4';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -498,7 +498,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.18.3';
+    var MODULE_VERSION = '1.18.4';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -7868,8 +7868,9 @@ async function nqcHotReloadSelf() {
         await nextMod.init();
         console.log('[nqc-hot] 已热更新到 v' + version);
     } catch (e) {
-        console.warn('[nqc-hot] 热更新失败，回退整页刷新', e);
-        location.reload();
+        console.warn('[nqc-hot] 热更新失败', e);
+        // 不回退整页刷新：改完文件却申请刷新，等于替用户做决定
+        try { nqcToast('热更失败，需要时手动刷新一次'); } catch (err) { /* 忽略 */ }
     } finally {
         nqcHotReloading = false;
     }
@@ -7893,7 +7894,18 @@ function nqcStartHotReload() {
             // v1.17.0：自己触发的 git pull 也会改动文件，watcher 必然误报，这里吞掉
             if (nqrState.pullGuardUntil && Date.now() < nqrState.pullGuardUntil) return;
             if (data.mode === 'self') nqcHotReloadSelf();
-            else if (data.mode === 'reload') location.reload();
+            else if (data.mode === 'reload') {
+                // 外部扩展目录有增删：只把列表重扫一遍，绝不整页刷新
+                // 有些扩展会不停写自己的文件，这里限一下频率，免得反复扫 60 多个 manifest
+                var nowMs = Date.now();
+                if (!nqrState.lastRescanAt || nowMs - nqrState.lastRescanAt > 30000) {
+                    nqrState.lastRescanAt = nowMs;
+                    nqrDiscover().then(function () {
+                        nqrRenderList();
+                        if (nqcHotView && nqcHotView.style.display !== 'none') nqrTip('扩展目录有变化，列表已刷新', 'ok');
+                    }).catch(function () { /* 扫描失败就等下次 */ });
+                }
+            }
         } catch (e) { /* 静默：watcher 未启动时 404 很正常 */ }
     }, 3000);
 }
@@ -7943,11 +7955,10 @@ let nqcAvatarPlusLoaded = false;
 function nqcMountAvatarPlus() {
     if (nqcAvatarPlusLoaded) return;
     nqcAvatarPlusLoaded = true;
-    /* 热更后旧的头像模块实例还挂在页面上，无法安全替换：版本不一致就整页刷新一次 */
+    /* 热更后旧的头像模块实例还挂在页面上，新旧混装会打架。
+       以前这里整页刷新，太打扰：现在只提示一句，等你自然重进页面时一起对齐。 */
     if (window.__STAvatarPlusMounted && window.__STAvatarPlusMounted !== MODULE_VERSION) {
-        try { nqcToast('头像模块已更新，正在刷新…'); } catch (e) {}
-        setTimeout(function () { location.reload(); }, 900);
-        return;
+        try { nqcToast('头像模块已更新，下次进页面时一起生效'); } catch (e) { /* 忽略 */ }
     }
     window.NQCModuleVersion = MODULE_VERSION;
     window.NQCAvatarOverride = function (mes) {
