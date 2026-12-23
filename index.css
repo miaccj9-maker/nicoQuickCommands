@@ -4481,3 +4481,222 @@
     object-fit: cover;
     display: block;
 }
+
+/* ============================================================
+   v1.19 导航与相遇日历
+   英文大标题 + 选中底部粗线；去掉胶囊容器；面板圆角收直一档；
+   资料卡「最近活跃」下面补一个月历，相遇那天用心形框住
+   ============================================================ */
+
+#nqc-panel {
+    border-radius: 0 14px 14px 0 !important;
+}
+
+/* 导航：没有底色，只剩文字与一条底线 */
+#nqc-panel .nqc-tabs {
+    background: none !important;
+    border-radius: 0 !important;
+    padding: 0 2px !important;
+    margin: 0 12px 4px !important;
+    gap: 0 !important;
+    border-bottom: 0.5px solid rgba(60, 60, 67, 0.12);
+    position: relative;
+}
+
+#nqc-panel .nqc-tab,
+#nqc-panel .nqc-tab.active,
+#nqc-panel .nqc-tab:focus,
+#nqc-panel .nqc-tab:focus-visible {
+    border-radius: 6px 6px 0 0 !important;
+    outline: none;
+}
+
+#nqc-panel .nqc-tab {
+    height: 36px !important;
+    padding: 0 !important;
+    background: none !important;
+    box-shadow: none !important;
+    color: #8e8e93 !important;
+    font-size: 15px !important;
+    font-weight: 700 !important;
+    letter-spacing: -0.2px !important;
+    position: relative;
+}
+
+#nqc-panel .nqc-tab:hover {
+    color: #3c3c43 !important;
+    background: none !important;
+}
+
+#nqc-panel .nqc-tab.active {
+    background: none !important;
+    box-shadow: none !important;
+    color: #111111 !important;
+}
+
+#nqc-panel .nqc-tab.active::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: -1px;
+    transform: translateX(-50%);
+    width: 30px;
+    height: 3px;
+    border-radius: 2px;
+    background: currentColor;
+}
+
+#nqc-panel.night .nqc-tabs {
+    background: none !important;
+    border-bottom-color: rgba(255, 255, 255, 0.14);
+}
+
+#nqc-panel.night .nqc-tab,
+#nqc-panel.night .nqc-tab.active {
+    background: none !important;
+    box-shadow: none !important;
+}
+
+#nqc-panel.night .nqc-tab { color: #8e8e93 !important; }
+#nqc-panel.night .nqc-tab:hover { color: #d1d1d6 !important; }
+#nqc-panel.night .nqc-tab.active { color: #ffffff !important; }
+
+/* 各模块往回收一点，不要拉得太开 */
+#nqc-panel .nqc-id { padding: 12px 16px 9px; }
+.nqc-ip { margin: 6px 12px 8px; padding: 12px 12px 9px; border-radius: 14px; }
+.nqc-ip-acts { margin: 8px 0 8px; }
+.nqc-ip-foot { margin-top: 6px; }
+
+/* ---------- 相遇日历 ---------- */
+.nqc-ip-cal { margin: 8px 0 2px; }
+.nqc-ip-cal:empty { display: none; }
+
+.nqc-cal-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 2px 2px;
+}
+
+.nqc-cal-t {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -0.2px;
+    color: #111111;
+}
+
+.nqc-cal-nav { display: flex; gap: 2px; }
+
+.nqc-cal-btn {
+    width: 24px;
+    height: 24px;
+    border: 0;
+    padding: 0;
+    background: none;
+    color: #8e8e93;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    font-family: inherit;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.nqc-cal-btn:active { background: rgba(118, 118, 128, 0.14); }
+
+.nqc-cal-btn svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.nqc-cal-wk {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    margin: 3px 0 1px;
+}
+
+.nqc-cal-wk i {
+    text-align: center;
+    font-style: normal;
+    font-size: 10px;
+    font-weight: 600;
+    color: #8e8e93;
+    letter-spacing: 0.2px;
+}
+
+.nqc-cal-g {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    row-gap: 1px;
+}
+
+.nqc-cal-d {
+    height: 34px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    color: #1c1c1e;
+    position: relative;
+}
+
+.nqc-cal-d.is-void { visibility: hidden; }
+
+.nqc-cal-heart {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 36px;
+    height: 33px;
+    transform: translate(-50%, -50%);
+    fill: #111111;
+    stroke: none;
+}
+
+.nqc-cal-d.is-meet i {
+    position: relative;
+    font-style: normal;
+    font-weight: 600;
+    font-size: 10.5px;
+    color: #ffffff;
+    transform: translateY(-2px);
+}
+
+.nqc-cal-ft {
+    margin-top: 4px;
+    font-size: 9.5px;
+    letter-spacing: 0.2px;
+    color: #a1a1a6;
+    text-align: right;
+}
+
+#nqc-panel.night .nqc-cal-t { color: #ffffff; }
+#nqc-panel.night .nqc-cal-d { color: #f5f5f7; }
+#nqc-panel.night .nqc-cal-heart { fill: #f5f5f7; }
+#nqc-panel.night .nqc-cal-d.is-meet i { color: #111111; }
+#nqc-panel.night .nqc-cal-btn:active { background: rgba(255, 255, 255, 0.16); }
+
+/* ============================================================
+   v1.19.1 页签文案靠拢：四个词挨着读成一句话，不再均分拉开
+   ============================================================ */
+
+#nqc-panel .nqc-tabs {
+    justify-content: flex-start !important;
+    gap: 0 !important;
+}
+
+#nqc-panel .nqc-tab {
+    flex: 0 0 auto !important;
+    padding: 0 8px !important;
+    font-size: 16px !important;
+    letter-spacing: -0.3px !important;
+}
+
+#nqc-panel .nqc-tab:first-child { padding-left: 0 !important; }
