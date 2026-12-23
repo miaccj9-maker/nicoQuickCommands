@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.19.7';
+const MODULE_VERSION = '1.19.8';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -125,13 +125,6 @@ const NIGHT_ICON_SUN = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="
 const NQC_SVG_SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.4"/><path d="M15.9 15.9 20 20"/></svg>';
 const NQC_SVG_REFRESH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>';
 
-/* 页签图标：线性矢量，描边 1.8，颜色跟随 currentColor（浅色深灰 / 夜间浅白） */
-const NQC_TAB_ICONS = {
-    1: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.6 4.5h12.8A1.6 1.6 0 0 1 20 6.1v8.6a1.6 1.6 0 0 1-1.6 1.6H11l-4.6 3.4v-3.4H5.6A1.6 1.6 0 0 1 4 14.7V6.1a1.6 1.6 0 0 1 1.6-1.6Z"/><path d="M8 9h8M8 12h5"/></svg>',
-    2: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 4.5h11v15l-5.5-4.1-5.5 4.1z"/></svg>',
-    3: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.2" y="4.2" width="8.4" height="8.4" rx="2.1"/><rect x="11.4" y="11.4" width="8.4" height="8.4" rx="2.1"/></svg>',
-    4: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.2v11.2"/><path d="M7.4 11.4 12 16l4.6-4.6"/><path d="M4.6 19.6h14.8"/></svg>'
-};
 const NQC_SVG_CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5 11-11"/></svg>';
 // 兼容旧数据：缺 nightMode 字段时补默认（日间）
 if (typeof settings.nightMode !== 'boolean') settings.nightMode = false;
@@ -506,7 +499,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.19.7';
+    var MODULE_VERSION = '1.19.8';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -7076,10 +7069,10 @@ function buildPanel() {
         NIGHT_ICON_MOON +
         '</button>' +
         '<div class="nqc-tabs" id="nqc-tabs">' +
-        '<button type="button" class="nqc-tab active" data-pg="1" title="指令" aria-label="指令">' + NQC_TAB_ICONS[1] + '</button>' +
-        '<button type="button" class="nqc-tab" data-pg="2" title="指令 · 第二页" aria-label="指令 · 第二页">' + NQC_TAB_ICONS[2] + '</button>' +
-        '<button type="button" class="nqc-tab" data-pg="3" title="主题绑定" aria-label="主题绑定">' + NQC_TAB_ICONS[3] + '</button>' +
-        '<button type="button" class="nqc-tab" data-pg="4" title="热更新" aria-label="热更新">' + NQC_TAB_ICONS[4] + '</button>' +
+        '<button type="button" class="nqc-tab active" data-pg="1" title="指令">Quick</button>' +
+        '<button type="button" class="nqc-tab" data-pg="2" title="指令第二页">More</button>' +
+        '<button type="button" class="nqc-tab" data-pg="3" title="主题绑定">Theme</button>' +
+        '<button type="button" class="nqc-tab" data-pg="4" title="热更新">Update</button>' +
         '</div>' +
         '<div class="nqc-list" id="nqc-list"></div>' +
         '<div class="nqc-theme" id="nqc-theme">' +
