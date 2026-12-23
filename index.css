@@ -4776,3 +4776,148 @@
     max-height: 46vh;
     overflow-y: auto;
 }
+
+/* ============================================================
+   v1.19.3 指令改 iMessage 出站气泡（配色跟主题走）；
+   新增指令区与全局图标统一为线性矢量
+   ============================================================ */
+
+#nqc-panel .nqc-list {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    padding: 4px 12px 8px;
+}
+
+#nqc-panel .nqc-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 88%;
+    margin: 0;
+    padding: 8px 10px 8px 14px;
+    border: 0;
+    border-radius: 18px 18px 6px 18px;
+    background: var(--nqc-accent);
+    color: var(--nqc-accent-ink);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    transition: transform 0.12s ease;
+    -webkit-tap-highlight-color: transparent;
+    align-self: flex-end;
+}
+
+#nqc-panel .nqc-item:hover,
+#nqc-panel .nqc-item:active { background: var(--nqc-accent); }
+#nqc-panel .nqc-item:active { transform: scale(0.985); }
+
+#nqc-panel .nqc-item-text {
+    color: inherit !important;
+    font-size: 13px;
+    line-height: 1.45;
+    font-weight: 500;
+    letter-spacing: -0.1px;
+}
+
+#nqc-panel .nqc-item-del {
+    color: inherit;
+    opacity: 0.45;
+    width: 18px;
+    height: 18px;
+    font-size: 0;
+    flex-shrink: 0;
+}
+
+#nqc-panel .nqc-item-del svg { width: 12px; height: 12px; }
+#nqc-panel .nqc-item-del:hover { opacity: 1; background: rgba(255, 255, 255, 0.18); }
+
+/* 夜间：气泡会反过来变白，删除键的悬停底色要跟着换 */
+#nqc-panel.night .nqc-item,
+#nqc-panel.night .nqc-item:hover,
+#nqc-panel.night .nqc-item:active {
+    background: var(--nqc-accent);
+    border: 0;
+    color: var(--nqc-accent-ink);
+}
+#nqc-panel.night .nqc-item-text { color: inherit !important; }
+#nqc-panel.night .nqc-item-del { color: inherit; }
+#nqc-panel.night .nqc-item-del:hover { color: inherit; background: rgba(0, 0, 0, 0.12); }
+
+/* 空状态：回到虚线占位，别变成黑气泡 */
+#nqc-panel .nqc-item.is-empty,
+#nqc-panel.night .nqc-item.is-empty {
+    align-self: stretch;
+    max-width: none;
+    background: transparent;
+    border: 1px dashed rgba(60, 60, 67, 0.18);
+    border-radius: 16px;
+    box-shadow: none;
+    color: #a1a1a6;
+    cursor: default;
+    padding: 10px 14px;
+}
+#nqc-panel .nqc-item.is-empty:hover,
+#nqc-panel.night .nqc-item.is-empty:hover { background: transparent; }
+#nqc-panel.night .nqc-item.is-empty { border-color: rgba(255, 255, 255, 0.16); color: #8e8e93; }
+
+/* 新增指令按钮：不再用蓝色，跟着黑白走 */
+#nqc-panel .nqc-add-btn {
+    background: rgba(120, 120, 128, 0.12);
+    color: #1c1c1e;
+    border-radius: 16px;
+    height: 42px;
+    gap: 7px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+    box-shadow: inset 0 0 0 1px rgba(60, 60, 67, 0.05);
+}
+#nqc-panel .nqc-add-btn:hover { background: rgba(120, 120, 128, 0.18); }
+#nqc-panel .nqc-add-btn:active { background: rgba(120, 120, 128, 0.24); }
+#nqc-panel .nqc-add-btn .nqc-add-icon { width: 14px; height: 14px; stroke-width: 1.9; }
+
+#nqc-panel.night .nqc-add-btn {
+    background: rgba(255, 255, 255, 0.09);
+    color: #f5f5f7;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+#nqc-panel.night .nqc-add-btn:hover { background: rgba(255, 255, 255, 0.14); }
+#nqc-panel.night .nqc-add-btn:active { background: rgba(255, 255, 255, 0.2); }
+
+/* 新增指令的输入行 */
+#nqc-panel .nqc-input {
+    border-radius: 18px;
+    height: 38px;
+    font-size: 13px;
+    padding: 0 14px;
+}
+#nqc-panel .nqc-row-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    font-size: 0;
+}
+#nqc-panel .nqc-row-btn svg { width: 14px; height: 14px; }
+#nqc-panel .nqc-row-btn.confirm {
+    background: var(--nqc-accent);
+    color: var(--nqc-accent-ink);
+}
+#nqc-panel.night .nqc-row-btn.confirm {
+    background: var(--nqc-accent);
+    color: var(--nqc-accent-ink);
+}
+
+/* 全局图标统一尺寸，别有的 13 有的 14 */
+#nqc-panel .nqc-arc-search svg,
+#nqc-panel .nqc-hot-search svg,
+#nqc-panel .nqc-theme-search svg {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+}
+#nqc-panel .nqc-arc-rf svg,
+#nqc-panel .nqc-theme-rf svg,
+#nqc-panel .nqc-hot-scan svg {
+    width: 14px;
+    height: 14px;
+}
