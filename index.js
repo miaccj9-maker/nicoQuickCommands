@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.19.10';
+const MODULE_VERSION = '1.20.0';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -502,7 +502,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.19.10';
+    var MODULE_VERSION = '1.20.0';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -5888,14 +5888,43 @@ function nqcRenderThemeView() {
 const NQR_POLL_MS = 3000;
 const NQR_MANIFEST_TTL = 5000;
 const nqrManifestCache = new Map();
+/* 热更换代时整个模块会被重新 import，Map 也跟着清空，
+   于是每换一次都要把 40 多个扩展的 manifest 重拉一遍才画得出列表 —— 这就是「更完卡一下」的大头。
+   这里把 manifest 快照落到 sessionStorage，换代后第一眼直接命中缓存。 */
+const NQR_CACHE_KEY = 'nqcHotManifestCache';
+try {
+    const rawCache = sessionStorage.getItem(NQR_CACHE_KEY);
+    if (rawCache) {
+        const saved = JSON.parse(rawCache);
+        Object.keys(saved || {}).forEach((k) => {
+            const it = saved[k];
+            // at 按「刚取到」算：换代后第一眼秒出列表，5 秒后再自然刷一遍版本号
+            if (it && it.data) nqrManifestCache.set(k, { at: Date.now(), data: it.data });
+        });
+    }
+} catch (e) { /* 隐私模式读不到就只留内存缓存 */ }
+let nqrCacheSaveTimer = 0;
+function nqrPersistManifestCache() {
+    if (nqrCacheSaveTimer) return;
+    nqrCacheSaveTimer = setTimeout(function () {
+        nqrCacheSaveTimer = 0;
+        try {
+            const out = {};
+            nqrManifestCache.forEach((v, k) => { out[k] = { at: v.at, data: v.data }; });
+            sessionStorage.setItem(NQR_CACHE_KEY, JSON.stringify(out));
+        } catch (e) { /* 存不下就只留内存缓存 */ }
+    }, 400);
+}
 const nqrState = {
     loaded: false,
     loading: false,
     busy: false,
+    probing: false,
     rows: [],
     filter: '',
     timer: 0,
     baselines: Object.create(null),
+    cssSig: Object.create(null),
     pending: '',
     lastTypeAt: 0,
     pullGuardUntil: 0,
@@ -5937,6 +5966,7 @@ async function nqrGetManifest(name, force) {
         if (res.ok) data = await res.json();
     } catch (e) { data = null; }
     nqrManifestCache.set(name, { at: now, data: data });
+    nqrPersistManifestCache();
     return data;
 }
 
@@ -5950,7 +5980,7 @@ function nqrGradeOf(manifest) {
     return (canActivate && canDisable) ? 'full' : (manifest.css ? 'css' : 'none');
 }
 
-async function nqrDiscover() {
+async function nqrDiscover(force) {
     let list = [];
     try {
         const res = await fetch('/api/extensions/discover', { cache: 'no-store' });
@@ -5961,7 +5991,7 @@ async function nqrDiscover() {
     const rows = [];
     await Promise.all(list.filter((x) => x && x.type !== 'system').map(async (x) => {
         const name = String(x.name);
-        const manifest = await nqrGetManifest(name, true);
+        const manifest = await nqrGetManifest(name, !!force);
         rows.push({
             name: name,
             scope: (x && x.type === 'global') ? 'global' : 'local',
@@ -5982,6 +6012,18 @@ async function nqrDiscover() {
     nqrState.rows = rows;
     nqrState.loaded = true;
     return rows;
+}
+
+// 样式的「指纹」：只读响应头，不下载正文。取不到就返回空串，空串一律当作「可能变了」照换不误
+async function nqrStyleSig(url) {
+    try {
+        const res = await fetch(url, { method: 'HEAD', cache: 'no-store' });
+        if (!res.ok) return '';
+        const len = res.headers.get('content-length') || '';
+        const tag = res.headers.get('etag') || res.headers.get('last-modified') || '';
+        if (!tag) return '';
+        return len + ':' + tag;
+    } catch (e) { return ''; }
 }
 
 // 换样式：href 属性可能是相对路径，link.href 是绝对路径，两边都要认
@@ -6151,8 +6193,16 @@ async function nqrReload(name) {
             Array.prototype.slice.call(document.querySelectorAll('#nqc-panel, #nqc-mask')).forEach(function (n) { n.remove(); });
         } catch (e) { /* 忽略 */ }
 
-        // 3) 换样式
-        if (cssUrl) nqrSwapStyle(cssUrl, versionRaw);
+        // 3) 换样式：CSS 没变就不换。
+        //    以前哪怕只改了 JS，也会插一份新的 125KB 样式再摘掉旧的，整页要重算一遍样式，
+        //    白卡一下；现在先对一下指纹，没变就完全不动样式表。
+        if (cssUrl) {
+            const cssKey = nqrSrcKey(name);
+            const cssNow = await nqrStyleSig(cssUrl);
+            const cssPrev = nqrState.cssSig[cssKey];
+            nqrState.cssSig[cssKey] = cssNow;
+            if (!cssNow || !cssPrev || cssNow !== cssPrev) nqrSwapStyle(cssUrl, versionRaw);
+        }
 
         // 4) 新实例上岗
         await nextModule[hooks.activate]();
@@ -6222,6 +6272,15 @@ function nqrWatchRows(rows) {
 }
 
 async function nqrPollOnce() {
+    // 上一轮还没回来就跳过这一轮：网络慢的时候否则每 3 秒叠一层请求，越叠越卡
+    if (nqrState.probing) return;
+    nqrState.probing = true;
+    try { await nqrPollBody(); }
+    catch (e) { /* 静默：下一轮再试 */ }
+    finally { nqrState.probing = false; }
+}
+
+async function nqrPollBody() {
     if (!settings.hotAuto) return;
     if (document.hidden || nqrState.busy) return;
     const rows = nqrState.rows.length ? nqrState.rows : await nqrDiscover();
@@ -6653,7 +6712,7 @@ function nqcMountHotView() {
             e.stopPropagation();
             nqrState.loaded = false;
             nqrRenderList();
-            nqrDiscover().then(() => {
+            nqrDiscover(true).then(() => {
                 nqrRenderList();
                 nqrTip('已重新扫描 ' + nqrState.rows.length + ' 个扩展', 'ok');
             }).catch(() => nqrTip('扫描失败', 'bad'));
@@ -8117,20 +8176,39 @@ function nqcMountAvatarPlus() {
             return img ? { src: img, video: false } : '';
         } catch (e) { return ''; }
     };
+    // 头像模块已经在页面上跑着了：只保留上面那份最新的 override 就够，
+    // 不再把 98KB 的 avatar-plus.js 重新下载、重新编译一遍（每次热更都白烧一遍主线程）
+    if (window.__STAvatarPlusMounted) return;
     let url = './avatar-plus.js';
     try { url = new URL('./avatar-plus.js', import.meta.url).href + '?v=' + encodeURIComponent(MODULE_VERSION); } catch (e) { /* 退回相对路径 */ }
     import(url).catch(function (e) { console.warn('[nqc-av] 头像增强脚本加载失败', e); });
 }
 
+function nqrNextFrame() {
+    return new Promise(function (resolve) {
+        try {
+            requestAnimationFrame(function () { setTimeout(resolve, 0); });
+        } catch (e) { setTimeout(resolve, 16); }
+    });
+}
+
+// 这一份实例还是「当前真正在跑的」吗？热更换代后，旧实例若还在 await，
+// 后面的步骤就该立刻收手，别往已经拆掉的实例上继续挂东西。
+function nqrIsLive() {
+    try { return !!(window.__nqcLive && window.__nqcLive.disable === destroy); } catch (e) { return true; }
+}
+
 export async function init() {
     console.log(`[${MODULE_NAME}] v${MODULE_VERSION} 初始化中...`);
-    // 记下「当前真正在跑的这一份」，热更时据此精确卸妆：
-    // 浏览器模块缓存里 import(jsUrl) 拿到的可能是早就交替掉的第一份，卸了个空壳。
     try { window.__nqcLive = { version: MODULE_VERSION, disable: destroy }; } catch (e) { /* 忽略 */ }
 
     buildPanel();
     renderList();
     bindGesture();
+    // 先让浏览器把面板画出来，再干后面的活：
+    // 建 DOM + 挂事件 + 拉数据挤在一条任务里，热更换代时就是肉眼可见的「卡一下」
+    await nqrNextFrame();
+    if (!nqrIsLive()) return;
     updateIdentity();
     bindIdentityEvents();
     // 角色主题绑定：迁移旧数据 + 挂角色切换事件（主题列表按需读取，启动零请求）
