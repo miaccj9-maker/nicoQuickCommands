@@ -6014,7 +6014,7 @@
    ============================================================ */
 
 /* ---------- 1) 比例：顶栏 / 分节标 / 输入行 ---------- */
-#nqc-panel .nqc-id { margin: 14px 0 10px 14px !important; }
+#nqc-panel .nqc-id { margin: 14px 0 10px 12px !important; }
 
 #nqc-panel .nqc-sec {
     margin: 2px 16px 8px !important;
@@ -6167,3 +6167,103 @@
 /* ---------- 4) 存档条：不再显示「N 个存档」 ---------- */
 #nqc-panel .nqc-arc-sel-sub,
 #nqc-panel .nqc-arc.is-open .nqc-arc-sel-sub { display: none !important; }
+
+/* ================= v1.24.3 夜间隔离层 ================= */
+/* 酒馆皮肤/角色主题会往面板里塞自己的描边与底色，单靠一层选择器压不住，
+   这里把 id 写两遍提高权重，夜间只认这一套中性色（不跟主题走）。 */
+#nqc-panel.night.night {
+    background: #0f0f11 !important;
+    background-image: none !important;
+    border-color: rgba(255, 255, 255, 0.06) !important;
+}
+#nqc-panel.night.night .nqc-item,
+#nqc-panel.night.night .nqc-item:hover,
+#nqc-panel.night.night .nqc-item:active,
+#nqc-panel.night.night .nqc-msg,
+#nqc-panel.night.night .nqc-msg:hover,
+#nqc-panel.night.night .nqc-ip,
+#nqc-panel.night.night .nqc-hot-row,
+#nqc-panel.night.night .nqc-hot-auto,
+#nqc-panel.night.night .nqc-hot-search,
+#nqc-panel.night.night .nqc-arc-search,
+#nqc-panel.night.night .nqc-theme-hero,
+#nqc-panel.night.night .nqc-theme-row,
+#nqc-panel.night.night .nqc-theme-search,
+#nqc-panel.night.night .nqc-persona-card,
+#nqc-panel.night.night .nqc-modal-card,
+#nqc-panel.night.night .nqc-wb-card,
+#nqc-panel.night.night .nqc-wb-entry,
+#nqc-panel.night.night .nqc-wb-search {
+    background-color: #1b1b1e !important;
+    background-image: none !important;
+    border-color: rgba(255, 255, 255, 0.06) !important;
+}
+#nqc-panel.night.night .nqc-item:hover,
+#nqc-panel.night.night .nqc-msg:hover,
+#nqc-panel.night.night .nqc-hot-row:hover {
+    background-color: #232327 !important;
+}
+#nqc-panel.night.night .nqc-ip {
+    background-color: #141416 !important;
+}
+#nqc-panel.night.night .nqc-hot-row,
+#nqc-panel.night.night .nqc-hot-auto,
+#nqc-panel.night.night .nqc-hot-search {
+    background-color: #1c1c1e !important;
+}
+#nqc-panel.night.night .nqc-arc-search,
+#nqc-panel.night.night .nqc-theme-search,
+#nqc-panel.night.night .nqc-hot-search {
+    background-color: rgba(255, 255, 255, 0.06) !important;
+}
+#nqc-panel.night.night .nqc-add-row .nqc-input,
+#nqc-panel.night.night .nqc-input,
+#nqc-panel.night.night .nqc-hot-search input,
+#nqc-panel.night.night .nqc-theme-search input,
+#nqc-panel.night.night .nqc-arc-search input {
+    background-color: rgba(255, 255, 255, 0.06) !important;
+    background-image: none !important;
+    color: #f2f2f7 !important;
+    -webkit-text-fill-color: #f2f2f7 !important;
+    border-color: rgba(255, 255, 255, 0.1) !important;
+}
+#nqc-panel.night.night #nqc-add-del {
+    background-color: transparent !important;
+    border-color: rgba(255, 255, 255, 0.16) !important;
+    color: #d1d1d6 !important;
+}
+#nqc-panel.night.night .nqc-tabs {
+    background-color: #1c1c1e !important;
+    background-image: none !important;
+}
+#nqc-panel.night.night .nqc-item-title { color: #f5f5f7 !important; }
+#nqc-panel.night.night .nqc-item-text { color: #8e8e93 !important; }
+
+/* ---------- 顶栏两颗圆钮：去描边，只留符号 ---------- */
+#nqc-panel .nqc-accent-btn,
+#nqc-panel .nqc-night-btn {
+    width: 28px !important;
+    height: 28px !important;
+    border: 0 !important;
+    border-radius: 50% !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: #6e6e73 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    transition: background-color 0.16s ease, color 0.16s ease !important;
+}
+#nqc-panel .nqc-accent-btn:hover,
+#nqc-panel .nqc-night-btn:hover {
+    background: rgba(17, 17, 17, 0.05) !important;
+    color: #111111 !important;
+}
+#nqc-panel .nqc-accent-btn.is-theme { color: #111111 !important; }
+#nqc-panel .nqc-accent-btn svg,
+#nqc-panel .nqc-night-btn svg { width: 13px !important; height: 13px !important; }
+#nqc-panel.night.night .nqc-accent-btn,
+#nqc-panel.night.night .nqc-night-btn { color: #aeaeb2 !important; border: 0 !important; background: transparent !important; }
+#nqc-panel.night.night .nqc-accent-btn:hover,
+#nqc-panel.night.night .nqc-night-btn:hover { background: rgba(255, 255, 255, 0.1) !important; color: #ffffff !important; }
+#nqc-panel.night.night .nqc-accent-btn.is-theme { color: #ffffff !important; }
