@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.19.3';
+const MODULE_VERSION = '1.19.4';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -123,7 +123,7 @@ const NIGHT_ICON_MOON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1
 const NIGHT_ICON_SUN = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
 // 主题绑定页用小图标（细线 SVG，不依赖主题的 Font Awesome）
 const NQC_SVG_SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.4"/><path d="M15.9 15.9 20 20"/></svg>';
-const NQC_SVG_REFRESH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.6 11.4a7.8 7.8 0 1 1-2.3-5.6"/><path d="M19.8 4.6v5.4h-5.4"/></svg>';
+const NQC_SVG_REFRESH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>';
 const NQC_SVG_CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5 11-11"/></svg>';
 // 兼容旧数据：缺 nightMode 字段时补默认（日间）
 if (typeof settings.nightMode !== 'boolean') settings.nightMode = false;
@@ -498,7 +498,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.19.3';
+    var MODULE_VERSION = '1.19.4';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -5054,7 +5054,7 @@ var nqcArchive = (function(){
 
     var INS_ICON_BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4.5 7.6 12 15 19.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     var INS_ICON_CLOSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 6.4 17.6 17.6M17.6 6.4 6.4 17.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
-    var INS_ICON_REFRESH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.6 11.4a7.8 7.8 0 1 1-2.3-5.6"/><path d="M19.8 4.6v5.4h-5.4"/></svg>';
+    var INS_ICON_REFRESH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>';
     var INS_ICON_VERIFY = '<svg class="nqc-ip-verify" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.2"/><path class="tick" d="M8.1 12.2l2.7 2.6 5.1-5.5"/></svg>';
     var INS_ICON_PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.4h10v17.2l-5-3.7-5 3.7z"/></svg>';
     var INS_ICON_FAV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.4l2.7 5.8 6.3.9-4.6 4.4 1.1 6.3-5.5-3-5.5 3 1.1-6.3L3 10.1l6.3-.9z"/></svg>';
@@ -7107,7 +7107,7 @@ function buildPanel() {
         '<span class="nqc-arc-sel-sub" id="nqc-arc-sel-sub"></span>' +
         '<span class="nqc-arc-stats" id="nqc-arc-stats"></span>' +
         '<button type="button" class="nqc-arc-newbtn" id="nqc-arc-newbtn">＋ 新聊天</button>' +
-        '<button type="button" class="nqc-arc-rf" id="nqc-arc-refresh" title="刷新存档列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.6 11.4a7.8 7.8 0 1 1-2.3-5.6"/><path d="M19.8 4.6v5.4h-5.4"/></svg></button>' +
+        '<button type="button" class="nqc-arc-rf" id="nqc-arc-refresh" title="刷新存档列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>' +
         '</div>' +
         '<div class="nqc-arc-search">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.4"/><path d="M15.9 15.9 20 20"/></svg>' +
