@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.24.3';
+const MODULE_VERSION = '1.24.4';
 // 这一份实例的身份证：热更换代后旧实例的 destroy 可能晚到，
 // 只认自己建的节点，才不会把新实例刚挂上的面板一起清掉（清掉就再也拉不出侧边栏）
 const NQC_OWNER = 'o' + Math.random().toString(36).slice(2, 9);
@@ -510,7 +510,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.24.3';
+    var MODULE_VERSION = '1.24.4';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -5042,6 +5042,24 @@ var nqcArchive = (function(){
         [300, 1000, 2500, 5000].forEach(function(ms){ arcTimeout(function(){ applyAvatarForCurrentChat(); }, ms); });
         [500, 1500, 3500].forEach(function(ms){ arcTimeout(function(){ if(!switching && !deleting) scheduleWorldbookApply(); }, ms); });
         [700, 1800, 3800].forEach(function(ms){ arcTimeout(function(){ if(!switching && !deleting) schedulePresetApply(); }, ms); });
+        // 方案条挂得慢：原生 World Info / 预设面板的 DOM 比本模块晚就绪，
+        // 只在固定时刻各补一次的话，点开面板常要等一两秒才看到方案条。
+        // 改成 120ms 快轮询，两条都挂上就立刻停（最多 100 次，且每次只做 getElementById）。
+        (function nqcWatchBars(){
+            var ticks = 0, wbOk = false, ppOk = false;
+            var tick = function(){
+                if(!wbOk){
+                    try{ if(ensureWorldbookBar()){ wbOk = true; refreshWorldbookBar(false); } }catch(e){ /* 面板还没出来 */ }
+                }
+                if(!ppOk){
+                    try{ if(ensurePresetBar()){ ppOk = true; refreshPresetBar(false); } }catch(e){ /* 面板还没出来 */ }
+                }
+                ticks++;
+                if((wbOk && ppOk) || ticks > 100) return;
+                arcTimeout(tick, 120);
+            };
+            arcTimeout(tick, 0);
+        })();
         ensureChatObserver();
         try{ insMigratePlay(); }catch(e){ /* 迁移失败不影响其他功能 */ }
         insWatchActivity();
