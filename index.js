@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.22.0';
+const MODULE_VERSION = '1.23.0';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -507,7 +507,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.22.0';
+    var MODULE_VERSION = '1.23.0';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -7130,6 +7130,13 @@ function buildPanel() {
         '<button type="button" class="nqc-tab" data-pg="3" title="主题绑定">Theme</button>' +
         '<button type="button" class="nqc-tab" data-pg="4" title="热更新">Update</button>' +
         '</div>' +
+        '<div class="nqc-sec" id="nqc-sec">COMMANDS · I</div>' +
+        '<div class="nqc-add-row" id="nqc-add-row">' +
+        '<input type="text" class="nqc-input" id="nqc-input" placeholder="输入新指令…" maxlength="500">' +
+        '<button type="button" class="nqc-row-btn confirm" id="nqc-confirm" title="确认添加" aria-label="确认添加"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5.6v12.8M5.6 12h12.8"/></svg></button>' +
+        '<button type="button" class="nqc-row-btn" id="nqc-cancel" title="取消" aria-label="取消"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6.6 6.6 17.4 17.4M17.4 6.6 6.6 17.4"/></svg></button>' +
+        '<button type="button" class="nqc-add-del" id="nqc-add-del" title="删除指令" aria-pressed="false">删除</button>' +
+        '</div>' +
         '<div class="nqc-list" id="nqc-list"></div>' +
         '<div class="nqc-theme" id="nqc-theme">' +
         '<div class="nqc-theme-hero">' +
@@ -7166,11 +7173,6 @@ function buildPanel() {
         '<span class="nqc-hot-tip" id="nqc-hot-tip">点一行即更新，当前对话不受影响</span>' +
         '<button type="button" class="nqc-hot-all" id="nqc-hot-all">全部样式</button>' +
         '</div>' +
-        '</div>' +
-        '<div class="nqc-add-row" id="nqc-add-row">' +
-        '<input type="text" class="nqc-input" id="nqc-input" placeholder="输入新指令…" maxlength="500">' +
-        '<button type="button" class="nqc-row-btn confirm" id="nqc-confirm" title="确认添加"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 9.6 17 19 6.8"/></svg></button>' +
-        '<button type="button" class="nqc-row-btn" id="nqc-cancel" title="取消"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6.6 6.6 17.4 17.4M17.4 6.6 6.6 17.4"/></svg></button>' +
         '</div>' +
         '<div class="nqc-add-bar" id="nqc-add-bar">' +
         '<button type="button" class="nqc-add-btn" id="nqc-add-btn" title="新增指令" aria-label="新增指令">' +
@@ -7354,6 +7356,7 @@ function switchPage(pg) {
         if (pnlLeave) pnlLeave.classList.remove('nqc-flow');
     }
     nqcCloseThemePicker(); // 离开主题页时收起可能存在的选择弹窗
+    try { nqcSyncCommandChrome(); } catch (e) { /* 忽略 */ } // 分节标题与新增行只属于指令页
     nqcSyncThemeMode();    // 只切显隐/选中态，不重建面板
     if (pg === 3) nqcRenderThemeView(); // 主题页：只重渲染角色主题列表
     else if (pg === 4) nqcRenderHotView(); // 热更页：首次进入才读扩展列表
@@ -7369,6 +7372,7 @@ function updateTabs() {
         const box = document.getElementById('nqc-tabs');
         if (box) box.style.setProperty('--nqc-tab-i', String(Math.max(0, Math.min(3, (Number(activePage) || 1) - 1))));
     } catch (e) { /* 忽略 */ }
+    try { nqcSyncCommandChrome(); } catch (e) { /* 忽略 */ }
 }
 
 // ========== 顶部身份区：用户面具 ⇄ 当前角色 ==========
@@ -7514,6 +7518,36 @@ function cancelAdd() {
 
 // ========== 列表渲染 ==========
 
+/* 长指令拆成「标题 + 说明」：先去掉外层的（＄…）包裹与开头符号，
+   再按第一个句读断开，首句当标题、其余当说明；
+   整句没有句读但很长的，标题取前 24 字，正文保留全文，避免丢内容 */
+function nqcSplitCommand(raw) {
+    const rawText = String(raw == null ? '' : raw).trim();
+    if (!rawText) return { title: '', body: '' };
+    const wrapped = /^[（(]/.test(rawText) && /[）)]$/.test(rawText);
+    let core = wrapped ? rawText.replace(/^[（(]\s*/, '').replace(/\s*[）)]$/, '') : rawText;
+    core = core.replace(/^[＄$#＃*·\-—\s]+/, '').trim();
+    if (!core) return { title: rawText, body: '' };
+
+    const m = core.match(/^([^。！？!?，,；;：:\n]{2,26})[。！？!?，,；;：:\n]+/);
+    if (m) {
+        const head = m[1].trim();
+        const rest = core.slice(m[0].length).trim();
+        if (head.length >= 2 && rest.length >= 2) return { title: head, body: rest };
+    }
+    if (core.length > 26) return { title: core.slice(0, 24), body: core };
+    return { title: core.replace(/[。！？!?，,；;：:]+$/, ''), body: '' };
+}
+
+// 指令页专属的「分节标题 + 新增行」只在前两页出现，切到主题 / 热更页收起
+function nqcSyncCommandChrome() {
+    const p = document.getElementById('nqc-panel');
+    const sec = document.getElementById('nqc-sec');
+    const onCmd = activePage === 1 || activePage === 2;
+    if (p) p.classList.toggle('nqc-cmd', onCmd);
+    if (sec) sec.textContent = activePage === 2 ? 'COMMANDS · II' : 'COMMANDS · I';
+}
+
 function renderList() {
     if (!listEl) return;
     listEl.innerHTML = '';
@@ -7524,10 +7558,19 @@ function renderList() {
         const item = document.createElement('div');
         item.className = 'nqc-item';
 
+        // 一条指令拆两行：首句当标题（加粗、字距略宽），剩下的当说明（次要灰字）
+        const parts = nqcSplitCommand(cmd);
+
+        const titleSpan = document.createElement('span');
+        titleSpan.className = 'nqc-item-title';
+        titleSpan.textContent = parts.title; // textContent 防注入
+        titleSpan.title = cmd;
+
         const textSpan = document.createElement('span');
         textSpan.className = 'nqc-item-text';
-        textSpan.textContent = cmd; // textContent 防注入
+        textSpan.textContent = parts.body || cmd;
         textSpan.title = cmd;
+        if (!parts.body) textSpan.classList.add('is-hidden');
 
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
@@ -7545,6 +7588,7 @@ function renderList() {
             }
         });
 
+        item.appendChild(titleSpan);
         item.appendChild(textSpan);
         item.appendChild(delBtn);
 

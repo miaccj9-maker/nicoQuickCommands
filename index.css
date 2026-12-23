@@ -5256,7 +5256,7 @@
 }
 
 /* ============================================================
-   v1.21.0 · 参考侧栏皮肤（Qixian 风格）
+   v1.21.0 · 参考侧栏皮肤（极简白 / 灰胶囊）
    纯白画布 / 极细描边 / 灰色胶囊页签 + 白色滑块 / 中性左尾气泡 /
    胶囊输入 + 圆形按钮 / 星芒分割线 / 环形头像与资料卡
    结构、页签文字与全部功能保持原样；夜间同款反色
@@ -5782,4 +5782,222 @@
 #nqc-panel :is(.nqc-arc-search, .nqc-theme-search, .nqc-hot-search) input {
     background-color: transparent !important;
     border: 0 !important;
+}
+/* ============================================================
+   v1.23.0 · 指令页按参考稿重排
+   1) 顶栏左移，头像与名字贴边一档
+   2) 黑白 / 昼夜按钮改幽灵圆钮：无底色、1px 发丝边、图标 13px
+   3) 指令页：分节小标「COMMANDS · I/II」+ 顶部常驻输入行（胶囊输入 + 蓝色＋ + 删除）
+   4) 指令卡片：14px 圆角灰卡，首句当标题（加粗、宽字距），其余当次要灰字（两行截断）
+   5) 底部 ＋/✕ 长条收掉，删除模式改由输入行右侧「删除」切换
+   ============================================================ */
+
+/* ---------- 顶栏左移：清掉内层左内距，头像直接贴到 14px ---------- */
+#nqc-panel .nqc-id {
+    margin-left: 14px !important;
+    padding-left: 0 !important;
+    gap: 8px !important;
+}
+
+/* ---------- 幽灵圆钮 ---------- */
+#nqc-panel .nqc-accent-btn,
+#nqc-panel .nqc-night-btn {
+    border: 1px solid rgba(0, 0, 0, 0.09) !important;
+    background: transparent !important;
+    color: #5f5f66 !important;
+    transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease !important;
+}
+#nqc-panel .nqc-accent-btn svg,
+#nqc-panel .nqc-night-btn svg {
+    width: 13px !important;
+    height: 13px !important;
+}
+#nqc-panel .nqc-accent-btn:hover,
+#nqc-panel .nqc-night-btn:hover {
+    background: rgba(0, 0, 0, 0.04) !important;
+    border-color: rgba(0, 0, 0, 0.12) !important;
+    color: #111111 !important;
+}
+#nqc-panel .nqc-accent-btn.is-theme {
+    color: #111111 !important;
+    border-color: rgba(0, 0, 0, 0.2) !important;
+}
+#nqc-panel.night .nqc-accent-btn,
+#nqc-panel.night .nqc-night-btn {
+    border-color: rgba(255, 255, 255, 0.1) !important;
+    background: transparent !important;
+    color: #a1a1a6 !important;
+}
+#nqc-panel.night .nqc-accent-btn:hover,
+#nqc-panel.night .nqc-night-btn:hover {
+    background: rgba(255, 255, 255, 0.08) !important;
+    border-color: rgba(255, 255, 255, 0.16) !important;
+    color: #ffffff !important;
+}
+#nqc-panel.night .nqc-accent-btn.is-theme {
+    color: #ffffff !important;
+    border-color: rgba(255, 255, 255, 0.26) !important;
+}
+
+/* ---------- 分节小标 ---------- */
+#nqc-panel .nqc-sec {
+    display: none;
+    margin: 4px 16px 9px;
+    font-size: 9.5px !important;
+    font-weight: 700 !important;
+    line-height: 1.2 !important;
+    letter-spacing: 0.16em !important;
+    text-transform: uppercase;
+    color: #8e8e93 !important;
+    flex: 0 0 auto;
+}
+#nqc-panel.nqc-cmd .nqc-sec { display: block; }
+#nqc-panel.night .nqc-sec { color: #8e8e93 !important; }
+
+/* ---------- 顶部常驻新增行 ---------- */
+#nqc-panel .nqc-add-row {
+    display: none;
+    align-items: center;
+    gap: 8px;
+    margin: 0 16px 10px;
+    padding: 0;
+    flex: 0 0 auto;
+}
+#nqc-panel.nqc-cmd .nqc-add-row { display: flex; }
+#nqc-panel .nqc-add-row .nqc-input {
+    height: 34px !important;
+    border: 0 !important;
+    border-radius: 999px !important;
+    background: #f4f4f6 !important;
+    padding: 0 14px !important;
+    font-size: 11.5px !important;
+    color: #111111 !important;
+    box-shadow: none !important;
+}
+#nqc-panel .nqc-add-row .nqc-input::placeholder { color: #a1a1a6 !important; -webkit-text-fill-color: #a1a1a6 !important; }
+#nqc-panel .nqc-add-row .nqc-input:focus { box-shadow: inset 0 0 0 1.5px rgba(0, 122, 255, 0.55) !important; }
+#nqc-panel.night .nqc-add-row .nqc-input { background: rgba(255, 255, 255, 0.06) !important; color: #f2f2f7 !important; }
+#nqc-panel.night .nqc-add-row .nqc-input::placeholder { color: #7c7c84 !important; -webkit-text-fill-color: #7c7c84 !important; }
+
+/* 取消键收起来，永远走「输入 + ＋」 */
+#nqc-panel #nqc-cancel { display: none !important; }
+
+#nqc-panel #nqc-confirm {
+    flex: 0 0 auto;
+    width: 32px !important;
+    height: 32px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 50% !important;
+    background: #007aff !important;
+    color: #ffffff !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    box-shadow: none !important;
+}
+#nqc-panel #nqc-confirm svg { width: 15px !important; height: 15px !important; }
+#nqc-panel #nqc-confirm:hover { background: #0a6fe0 !important; }
+#nqc-panel #nqc-confirm:active { background: #0060c9 !important; }
+
+#nqc-panel #nqc-add-del {
+    flex: 0 0 auto;
+    white-space: nowrap !important;
+    width: auto !important;
+    min-width: 0 !important;
+    height: 32px !important;
+    padding: 0 13px !important;
+    border: 1px solid #e2e2e6 !important;
+    border-radius: 999px !important;
+    background: transparent !important;
+    color: #6e6e73 !important;
+    font-size: 11px !important;
+    font-weight: 500 !important;
+    letter-spacing: 0.02em !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    box-shadow: none !important;
+}
+#nqc-panel #nqc-add-del:hover { border-color: #cfcfd4 !important; color: #111111 !important; }
+#nqc-panel #nqc-add-del.on {
+    background: #111111 !important;
+    border-color: #111111 !important;
+    color: #ffffff !important;
+}
+#nqc-panel.night #nqc-add-del { border-color: rgba(255, 255, 255, 0.14) !important; color: #d1d1d6 !important; }
+#nqc-panel.night #nqc-add-del:hover { border-color: rgba(255, 255, 255, 0.24) !important; color: #ffffff !important; }
+#nqc-panel.night #nqc-add-del.on { background: #f5f5f7 !important; border-color: #f5f5f7 !important; color: #111111 !important; }
+
+/* ---------- 指令卡片 ---------- */
+#nqc-panel .nqc-list { padding: 0 16px 4px !important; }
+#nqc-panel .nqc-item {
+    position: relative;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 0 !important;
+    margin: 0 0 8px !important;
+    padding: 12px 14px !important;
+    border: 0 !important;
+    border-radius: 14px !important;
+    background: #f4f4f6 !important;
+    box-shadow: none !important;
+    transition: background-color 0.16s ease !important;
+}
+#nqc-panel .nqc-item:hover { background: #eeeef2 !important; }
+#nqc-panel .nqc-item:active { background: #e8e8ee !important; transform: none !important; }
+#nqc-panel .nqc-item-title {
+    display: block;
+    font-size: 12px !important;
+    font-weight: 700 !important;
+    line-height: 1.3 !important;
+    letter-spacing: 0.06em !important;
+    text-transform: uppercase;
+    color: #111111 !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#nqc-panel .nqc-item-text {
+    display: -webkit-box !important;
+    margin-top: 5px !important;
+    flex: none !important;
+    font-size: 10.5px !important;
+    line-height: 1.45 !important;
+    color: #8e8e93 !important;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+#nqc-panel .nqc-item-text.is-hidden { display: none !important; }
+#nqc-panel .nqc-item-del {
+    position: absolute !important;
+    top: 9px !important;
+    right: 9px !important;
+    margin: 0 !important;
+}
+#nqc-panel.night .nqc-item { background: #1c1c1e !important; }
+#nqc-panel.night .nqc-item:hover { background: #232327 !important; }
+#nqc-panel.night .nqc-item:active { background: #2a2a2e !important; }
+#nqc-panel.night .nqc-item-title { color: #f5f5f7 !important; }
+#nqc-panel.night .nqc-item-text { color: #8e8e93 !important; }
+
+/* 删除模式：卡片留出右上角位置，给红圈叉 */
+#nqc-panel .nqc-list.nqc-del-mode .nqc-item { padding-right: 40px !important; }
+
+/* 空态沿用同一张卡的排版 */
+#nqc-panel .nqc-item.is-empty .nqc-item-title { display: none; }
+#nqc-panel .nqc-item.is-empty .nqc-item-text { -webkit-line-clamp: 3; color: #a1a1a6 !important; margin-top: 0 !important; }
+
+/* ---------- 底部 ＋/✕ 长条收进输入行 ---------- */
+#nqc-panel .nqc-add-bar { display: none !important; }
+/* 删除态：不再用虚线框（会被 border:0 冲掉），改成极淡红底 + 内侧红线，红圈叉仍在右上角 */
+#nqc-panel .nqc-list.nqc-del-mode .nqc-item {
+    background: rgba(220, 60, 60, 0.055) !important;
+    box-shadow: inset 0 0 0 1px rgba(220, 60, 60, 0.18) !important;
+}
+#nqc-panel.night .nqc-list.nqc-del-mode .nqc-item {
+    background: rgba(255, 92, 92, 0.09) !important;
+    box-shadow: inset 0 0 0 1px rgba(255, 92, 92, 0.2) !important;
 }
