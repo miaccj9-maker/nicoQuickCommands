@@ -6001,3 +6001,169 @@
     background: rgba(255, 92, 92, 0.09) !important;
     box-shadow: inset 0 0 0 1px rgba(255, 92, 92, 0.2) !important;
 }
+
+/* ============================================================
+   v1.24.0 · 比例贴参考组件 / 星芒线下的发丝线 / 夜间实色底
+   1) 指令页字号与间距按参考稿的量级再收一档：输入行 32px、卡片 10/14、
+      圆角 16 带左下 5px 小尾巴、列表间距 9px、标题 800 宽字距
+   2) 星芒分割线下面补一条通栏发丝线（浅色 / 夜间各一档），
+      同时把存档条自带的那根上边线撤掉，只留一根，不重影
+   3) 夜间所有模块改实色底、去背景图，半透明白一律换掉，
+      不再让酒馆主题的底色与渐变透上来
+   4) 存档条不再显示「N 个存档」这句小字
+   ============================================================ */
+
+/* ---------- 1) 比例：顶栏 / 分节标 / 输入行 ---------- */
+#nqc-panel .nqc-id { margin: 14px 0 10px 14px !important; }
+
+#nqc-panel .nqc-sec {
+    margin: 2px 16px 8px !important;
+    font-size: 10px !important;
+    letter-spacing: 0.15em !important;
+}
+
+#nqc-panel .nqc-add-row {
+    gap: 6px !important;
+    margin: 0 16px 12px !important;
+}
+
+#nqc-panel .nqc-add-row .nqc-input {
+    height: 32px !important;
+    padding: 0 12px !important;
+    font-size: 11px !important;
+    border: 1px solid #e9e9ec !important;
+    background: #fafafa !important;
+}
+#nqc-panel .nqc-add-row .nqc-input:focus {
+    border-color: #007aff !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+}
+
+#nqc-panel #nqc-add-del {
+    height: 32px !important;
+    padding: 0 11px !important;
+    font-size: 10.5px !important;
+    border-color: #e4e4e8 !important;
+    background: #fafafa !important;
+    color: #5f5f66 !important;
+}
+#nqc-panel #nqc-add-del:hover { background: #f2f2f4 !important; color: #111111 !important; }
+#nqc-panel #nqc-add-del.on {
+    background: #111111 !important;
+    border-color: #111111 !important;
+    color: #ffffff !important;
+}
+
+/* ---------- 1) 比例：指令卡片 ---------- */
+#nqc-panel .nqc-list { padding: 0 16px 8px !important; }
+
+#nqc-panel .nqc-item {
+    max-width: 100% !important;
+    margin: 0 0 9px !important;
+    padding: 10px 14px !important;
+    border: 1px solid rgba(17, 17, 17, 0.05) !important;
+    border-radius: 16px 16px 16px 5px !important;
+    background: #f4f4f6 !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.03) !important;
+    transition: background-color 0.18s ease, transform 0.16s ease, box-shadow 0.2s ease !important;
+}
+#nqc-panel .nqc-item:hover {
+    background: #ededf0 !important;
+    transform: translateY(-1px) !important;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05) !important;
+}
+#nqc-panel .nqc-item:active {
+    background: #e8e8ee !important;
+    transform: translateY(0) !important;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04) !important;
+}
+#nqc-panel .nqc-item-title { font-size: 11.5px !important; font-weight: 800 !important; }
+#nqc-panel .nqc-item-text {
+    margin-top: 4px !important;
+    font-size: 10.5px !important;
+    line-height: 1.5 !important;
+    color: #7c7c84 !important;
+}
+
+/* 删除模式：卡片留出右上角位置给红圈叉（比例收一档后同步） */
+#nqc-panel .nqc-list.nqc-del-mode .nqc-item { padding-right: 38px !important; }
+
+/* ---------- 2) 星芒线下的一条发丝线 ---------- */
+#nqc-panel .nqc-divider {
+    gap: 9px !important;
+    margin: 12px 16px 12px !important;
+    padding: 0 0 11px !important;
+    border-bottom: 1px solid rgba(17, 17, 17, 0.085) !important;
+}
+#nqc-panel.night .nqc-divider { border-bottom-color: rgba(255, 255, 255, 0.11) !important; }
+/* 存档条原有那根上边线撤掉，避免与上面这根重影 */
+#nqc-panel .nqc-arc,
+#nqc-panel.night .nqc-arc { border-top-color: transparent !important; }
+
+/* ---------- 3) 夜间：实色底，不吃主题 ---------- */
+#nqc-panel.night { color-scheme: dark !important; }
+
+#nqc-panel.night .nqc-item,
+#nqc-panel.night .nqc-msg,
+#nqc-panel.night .nqc-hot-row,
+#nqc-panel.night .nqc-hot-auto,
+#nqc-panel.night .nqc-hot-search,
+#nqc-panel.night .nqc-theme-hero,
+#nqc-panel.night .nqc-theme-row,
+#nqc-panel.night .nqc-ip,
+#nqc-panel.night .nqc-arc-search,
+#nqc-panel.night .nqc-wb-card,
+#nqc-panel.night .nqc-wb-entry,
+#nqc-panel.night .nqc-wb-search,
+#nqc-panel.night .nqc-persona-card,
+#nqc-panel.night .nqc-modal-card { background-image: none !important; }
+
+#nqc-panel.night .nqc-item,
+#nqc-panel.night .nqc-msg { background-color: #1c1c1e !important; }
+
+#nqc-panel.night .nqc-hot-row,
+#nqc-panel.night .nqc-hot-auto,
+#nqc-panel.night .nqc-hot-search,
+#nqc-panel.night .nqc-arc-search { background-color: #1c1c1e !important; }
+
+#nqc-panel.night .nqc-ip { background-color: #141416 !important; }
+
+#nqc-panel.night .nqc-item:hover,
+#nqc-panel.night .nqc-msg:hover,
+#nqc-panel.night .nqc-hot-row:hover { background-color: #232327 !important; }
+
+#nqc-panel.night .nqc-msg.nqc-cur {
+    background-color: #232327 !important;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07) !important;
+}
+
+#nqc-panel.night .nqc-add-row .nqc-input {
+    background: #1c1c1e !important;
+    border: 1px solid rgba(255, 255, 255, 0.09) !important;
+    color: #f2f2f7 !important;
+}
+#nqc-panel.night .nqc-add-row .nqc-input:focus {
+    border-color: #0a84ff !important;
+    background: #1c1c1e !important;
+    box-shadow: none !important;
+}
+#nqc-panel.night #nqc-add-del {
+    background: transparent !important;
+    border-color: rgba(255, 255, 255, 0.14) !important;
+    color: #a1a1a6 !important;
+}
+#nqc-panel.night #nqc-add-del:hover { background: #242428 !important; color: #ffffff !important; }
+#nqc-panel.night #nqc-add-del.on {
+    background: #f5f5f7 !important;
+    border-color: #f5f5f7 !important;
+    color: #111111 !important;
+}
+
+#nqc-panel.night .nqc-item { border-color: rgba(255, 255, 255, 0.07) !important; }
+#nqc-panel.night .nqc-item-title { color: #f5f5f7 !important; }
+#nqc-panel.night .nqc-item-text { color: #8e8e93 !important; }
+
+/* ---------- 4) 存档条：不再显示「N 个存档」 ---------- */
+#nqc-panel .nqc-arc-sel-sub,
+#nqc-panel .nqc-arc.is-open .nqc-arc-sel-sub { display: none !important; }
