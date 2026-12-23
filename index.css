@@ -5606,3 +5606,180 @@
     border-color: rgba(255, 255, 255, 0.08) !important;
     background: rgba(255, 255, 255, 0.04) !important;
 }
+/* ============================================================
+   v1.22.0 · 直角外框 / 顶栏身份行 / 主题干扰兜底 / 圆头像收口 / 滑动改用合成层
+   1) 面板外框改直角，出入场从 left 换成 transform（不再逐帧重排，滑出更顺）
+   2) 顶栏改「头像 + 名字 + 浅色副标（恋与酒馆）」，黑白与昼夜按钮统一成 26px 圆钮 + 细线图标
+   3) 酒馆主题里 html body input[type=text] 之类的全局样式会盖到搜索框上，这里按 id 兜底
+   4) 头像环 / 存档头像补 overflow:hidden 与 50% 圆角，去掉方形底
+   ============================================================ */
+
+#nqc-panel {
+    left: 0 !important;
+    border-radius: 0 !important;
+    transform: translateX(-100%);
+    transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.24s ease, border-color 0.24s ease, box-shadow 0.24s ease !important;
+    will-change: transform;
+}
+#nqc-panel.is-open { transform: translateX(0) !important; }
+
+/* ---------- 顶栏：头像 + 名字 + 浅色副标 ---------- */
+#nqc-panel .nqc-id { align-items: center !important; }
+#nqc-panel .nqc-id-txt {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+#nqc-panel .nqc-id-sub {
+    font-size: 9.5px !important;
+    line-height: 1.25 !important;
+    font-weight: 400 !important;
+    letter-spacing: 0.04em !important;
+    color: #9a9aa0 !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#nqc-panel.night .nqc-id-sub { color: #7c7c84 !important; }
+
+/* 黑白 / 昼夜：两颗同规格圆钮，只用细线图标 */
+#nqc-panel .nqc-accent-btn,
+#nqc-panel .nqc-night-btn {
+    width: 26px !important;
+    min-width: 26px !important;
+    max-width: 26px !important;
+    height: 26px !important;
+    padding: 0 !important;
+    letter-spacing: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    border-radius: 50% !important;
+    border: 1px solid #e6e6e6 !important;
+    background: #fafafa !important;
+    color: #4a4a4f !important;
+    box-shadow: none !important;
+}
+#nqc-panel .nqc-accent-btn { right: 46px !important; }
+#nqc-panel .nqc-night-btn { right: 14px !important; }
+#nqc-panel .nqc-accent-btn:hover,
+#nqc-panel .nqc-night-btn:hover { background: #f1f1f3 !important; color: #111111 !important; }
+#nqc-panel .nqc-accent-btn svg,
+#nqc-panel .nqc-night-btn svg { width: 14px !important; height: 14px !important; display: block; }
+#nqc-panel .nqc-accent-btn.is-theme { color: #111111 !important; border-color: #d0d0d4 !important; }
+#nqc-panel.night .nqc-accent-btn,
+#nqc-panel.night .nqc-night-btn {
+    border-color: rgba(255, 255, 255, 0.1) !important;
+    background: rgba(255, 255, 255, 0.06) !important;
+    color: #d1d1d6 !important;
+}
+#nqc-panel.night .nqc-accent-btn:hover,
+#nqc-panel.night .nqc-night-btn:hover { background: rgba(255, 255, 255, 0.12) !important; color: #ffffff !important; }
+#nqc-panel.night .nqc-accent-btn.is-theme { color: #ffffff !important; border-color: rgba(255, 255, 255, 0.28) !important; }
+
+/* ---------- 主题兜底：搜索框不被酒馆全局 input 样式改黑 ---------- */
+#nqc-panel :is(.nqc-arc-search, .nqc-theme-search, .nqc-hot-search) {
+    background: #f4f4f6 !important;
+    border: 0 !important;
+    border-radius: 999px !important;
+}
+#nqc-panel :is(.nqc-arc-search, .nqc-theme-search, .nqc-hot-search) input {
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    color: #111111 !important;
+    -webkit-text-fill-color: #111111 !important;
+    caret-color: #111111 !important;
+}
+#nqc-panel :is(.nqc-arc-search, .nqc-theme-search, .nqc-hot-search) input::placeholder {
+    color: #9a9aa0 !important;
+    -webkit-text-fill-color: #9a9aa0 !important;
+}
+#nqc-panel.night :is(.nqc-arc-search, .nqc-theme-search, .nqc-hot-search) { background: rgba(255, 255, 255, 0.06) !important; }
+#nqc-panel.night :is(.nqc-arc-search, .nqc-theme-search, .nqc-hot-search) input {
+    color: #f2f2f7 !important;
+    -webkit-text-fill-color: #f2f2f7 !important;
+    caret-color: #f2f2f7 !important;
+}
+#nqc-panel.night :is(.nqc-arc-search, .nqc-theme-search, .nqc-hot-search) input::placeholder {
+    color: #7c7c84 !important;
+    -webkit-text-fill-color: #7c7c84 !important;
+}
+
+/* ---------- 圆形头像收口：横条 / 存档卡 / 资料卡都不许露方角 ---------- */
+/* 横条本身是一列布局（头像 + 名字），必须保持透明无描边；
+   主题常给 button 加底色和描边，这里一并清掉，只留圆头像 */
+#nqc-panel .nqc-rail {
+    background: transparent !important;
+    background-image: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    outline: none !important;
+}
+#nqc-panel .nqc-rail:focus,
+#nqc-panel .nqc-rail:active { background: transparent !important; box-shadow: none !important; }
+#nqc-panel .nqc-rail-av {
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: 50% !important;
+}
+#nqc-panel .nqc-rail-av { overflow: hidden !important; }
+#nqc-panel .nqc-rail-av > *,
+#nqc-panel .nqc-rail-img {
+    border-radius: 50% !important;
+    overflow: hidden !important;
+    display: block;
+}
+#nqc-panel .nqc-ip-ring { border-radius: 50% !important; overflow: hidden !important; }
+#nqc-panel .nqc-ip-av { border-radius: 50% !important; overflow: hidden !important; }
+#nqc-panel :is(.nqc-msg-av, .nqc-msg-avx, .nqc-msg-avx img, .nqc-msg-av img, .nqc-rail-img) {
+    border-radius: 50% !important;
+    overflow: hidden !important;
+}
+/* 面板内控件统一字体与去渐变：酒馆主题常给 button/input 上背景图、文字阴影与描边，
+   这里只清掉这三样，不碰各控件自己的底色，避免样式被主题改花 */
+#nqc-panel button,
+#nqc-panel input,
+#nqc-panel textarea,
+#nqc-panel select {
+    background-image: none !important;
+    text-shadow: none !important;
+    font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", sans-serif !important;
+}
+/* 输入框兜底（含新增指令那一行与主题页 / 热更页搜索）：
+   主题里 html body input[type="text"] 的底色和字色会盖进来，这里统一拉回面板自己的配色 */
+#nqc-panel input[type="text"],
+#nqc-panel input[type="search"] {
+    background-color: #fafafa !important;
+    color: #111111 !important;
+    -webkit-text-fill-color: #111111 !important;
+    caret-color: #111111 !important;
+    border: 1px solid #e6e6e6 !important;
+    box-shadow: none !important;
+}
+#nqc-panel input[type="text"]::placeholder,
+#nqc-panel input[type="search"]::placeholder {
+    color: #9a9aa0 !important;
+    -webkit-text-fill-color: #9a9aa0 !important;
+}
+#nqc-panel.night input[type="text"],
+#nqc-panel.night input[type="search"] {
+    background-color: rgba(255, 255, 255, 0.06) !important;
+    color: #f2f2f7 !important;
+    -webkit-text-fill-color: #f2f2f7 !important;
+    caret-color: #f2f2f7 !important;
+    border-color: rgba(255, 255, 255, 0.1) !important;
+}
+#nqc-panel.night input[type="text"]::placeholder,
+#nqc-panel.night input[type="search"]::placeholder {
+    color: #7c7c84 !important;
+    -webkit-text-fill-color: #7c7c84 !important;
+}
+/* 三处搜索框是嵌在灰色胶囊里的，本身要透明 */
+#nqc-panel :is(.nqc-arc-search, .nqc-theme-search, .nqc-hot-search) input {
+    background-color: transparent !important;
+    border: 0 !important;
+}

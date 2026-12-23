@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.21.1';
+const MODULE_VERSION = '1.22.0';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -120,6 +120,8 @@ if (typeof settings.hotFav !== 'string') settings.hotFav = '';
 
 // 日/夜切换图标：细线 SVG（不依赖酒馆主题的 Font Awesome 版本，渲染更稳定）
 const NIGHT_ICON_MOON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+// 配色模式：半实心圆（黑白 / 跟随主题共用一枚图标，选中态靠描边与填充区分）
+const NQC_ICON_CONTRAST = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 4.4a7.6 7.6 0 0 1 0 15.2Z" fill="currentColor" stroke="none"/></svg>';
 const NIGHT_ICON_SUN = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
 // 主题绑定页用小图标（细线 SVG，不依赖主题的 Font Awesome）
 const NQC_SVG_SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.4"/><path d="M15.9 15.9 20 20"/></svg>';
@@ -162,6 +164,7 @@ let addDelBtn = null;
 let delMode = false; // 指令删除模式：由底部 ✕ 打开，气泡上的删除键只在这一模式里出现
 let inputEl = null;
 let isOpen = false;
+let nqcOpenRefreshRaf = 0;   // 开面板时把内容刷新挪到下一帧，别顶住滑入动画
 let activePage = 1; // 当前页：1=第一页 2=第二页
 let tabBtns = [];
 
@@ -426,9 +429,11 @@ function applyAccentTheme() {
         const accentBtn = document.getElementById('nqc-accent-btn');
         if (accentBtn) {
             const isTheme = settings.accentMode === 'theme';
-            accentBtn.textContent = isTheme ? '主题' : '黑白';
+            // 只换标题与状态，不覆盖里面的图标
             accentBtn.title = isTheme ? '当前跟随主题配色，点击切回黑白' : '当前为黑白配色，点击跟随 CSS 主题';
+            accentBtn.setAttribute('aria-label', isTheme ? '配色：跟随主题' : '配色：黑白');
             accentBtn.setAttribute('aria-pressed', isTheme ? 'true' : 'false');
+            accentBtn.classList.toggle('is-theme', isTheme);
         }
     } catch (e) {
         // 配色只是视觉增强，任何主题差异都不应影响面板功能
@@ -502,7 +507,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.21.1';
+    var MODULE_VERSION = '1.22.0';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -5347,10 +5352,6 @@ var nqcArchive = (function(){
             '<div class="nqc-ip-today"><span class="nqc-ip-today-k">今日在线</span><b class="nqc-ip-today-v">0m</b></div>' +
             '<div class="nqc-ip-meta"></div>' +
             '<div class="nqc-ip-cal" id="nqc-ip-cal"></div>' +
-            '<div class="nqc-ip-acts">' +
-                '<button type="button" class="nqc-ip-btn is-primary" data-act="latest">继续聊天</button>' +
-                '<button type="button" class="nqc-ip-btn" data-act="list">存档列表</button>' +
-            '</div>' +
             '<div class="nqc-ip-foot">时长按真实活跃累计 · 今日在线算页面可见时长 · 数据只存本地</div>';
     }
     /* 资料卡固定插在存档面板里、角色头像横条的正下方，不另起浮层；
@@ -5388,10 +5389,6 @@ var nqcArchive = (function(){
             if(!insAvatar || insBusy) return;
             insFill(insAvatar, true);
         });
-        var latest = card.querySelector('[data-act="latest"]');
-        if(latest) latest.addEventListener('click', function(e){ e.stopPropagation(); insGoLatest(); });
-        var listBtn = card.querySelector('[data-act="list"]');
-        if(listBtn) listBtn.addEventListener('click', function(e){ e.stopPropagation(); insGoList(); });
         var av = card.querySelector('.nqc-ip-av');
         if(av) av.addEventListener('error', function(){ av.src = '/img/user-default.png'; });
         insBindHandle(card);
@@ -5522,22 +5519,6 @@ var nqcArchive = (function(){
         input.addEventListener('click', function(e){ e.stopPropagation(); });
         input.addEventListener('blur', function(){ close(true); });
         try{ input.focus(); input.select(); }catch(e){}
-    }
-    function insGoLatest(){
-        var avatar = insAvatar, data = insData;
-        if(!data || !data.chats || !data.chats.length){ nqcToast('该角色还没有存档'); return; }
-        var file = data.chats[0].file_name;
-        insClear();
-        loadChat(avatar, file, null, null);
-    }
-    function insGoList(){
-        var target = insAvatar;
-        insClear();
-        if(!target) return;
-        try{
-            var item = railEl && railEl.querySelector('.nqc-rail[data-avatar="' + CSS.escape(target) + '"]');
-            if(item && item.scrollIntoView) item.scrollIntoView({ block: 'nearest', inline: 'center' });
-        }catch(e){}
     }
     var mod = { init:init, destroy:destroy, onPanelOpen:onPanelOpen, dismissConfirm:dismissConfirm, scheduleWorldbookApply:scheduleWorldbookApply, openProfile:insOpen, closeProfile:insClear };
     return mod;
@@ -7134,9 +7115,12 @@ function buildPanel() {
         '<img class="nqc-id-av char" id="nqc-id-char" alt="">' +
         '<img class="nqc-id-av user" id="nqc-id-user" alt="">' +
         '</div>' +
+        '<div class="nqc-id-txt">' +
         '<div class="nqc-id-nm" id="nqc-id-nm"></div>' +
+        '<div class="nqc-id-sub">恋与酒馆</div>' +
         '</div>' +
-        '<button type="button" class="nqc-accent-btn" id="nqc-accent-btn" title="当前为黑白配色，点击跟随 CSS 主题" aria-pressed="false">黑白</button>' +
+        '</div>' +
+        '<button type="button" class="nqc-accent-btn" id="nqc-accent-btn" title="当前为黑白配色，点击跟随 CSS 主题" aria-label="配色：黑白" aria-pressed="false">' + NQC_ICON_CONTRAST + '</button>' +
         '<button type="button" class="nqc-night-btn" id="nqc-night-btn" title="切换到夜间模式">' +
         NIGHT_ICON_MOON +
         '</button>' +
@@ -7250,19 +7234,15 @@ function buildPanel() {
     try {
         const tabsEl = panel.querySelector('.nqc-tabs');
         if (tabsEl) tabsEl.style.setProperty('border-radius', '999px', 'important');
-        panel.style.setProperty('border-radius', '0 18px 18px 0', 'important');
+        panel.style.setProperty('border-radius', '0', 'important');
     } catch (e) { /* 忽略 */ }
 
     // 夜间模式：灰色大背景 + 黑色子模块 + 白色文本（状态本地持久化）
     const nightBtn = panel.querySelector('#nqc-night-btn');
-    // 主题常给 button 加底块/描边：清成纯图标，并固定在右上角
+    // 只钉住位置与尺寸；底色 / 描边交给样式层（样式层已按 id 压住主题的 button 规则）
     try {
-        nightBtn.style.setProperty('background', 'transparent', 'important');
-        nightBtn.style.setProperty('border', '0', 'important');
-        nightBtn.style.setProperty('box-shadow', 'none', 'important');
-        nightBtn.style.setProperty('padding', '0', 'important');
-        nightBtn.style.setProperty('top', '10px', 'important');
-        nightBtn.style.setProperty('right', '12px', 'important');
+        nightBtn.style.setProperty('top', '14px', 'important');
+        nightBtn.style.setProperty('right', '14px', 'important');
     } catch (e) { /* 忽略 */ }
     const applyNight = (on) => {
         panel.classList.toggle('night', on);
@@ -7297,9 +7277,10 @@ function buildPanel() {
     // 配色模式：默认黑白；点一下切换为跟随当前 CSS 主题，再点切回黑白
     const accentBtn = panel.querySelector('#nqc-accent-btn');
     if (accentBtn) {
+        // 同上：位置内联钉住，配色与描边由样式层决定
         try {
-            accentBtn.style.setProperty('border', '0', 'important');
-            accentBtn.style.setProperty('box-shadow', 'none', 'important');
+            accentBtn.style.setProperty('top', '14px', 'important');
+            accentBtn.style.setProperty('right', '46px', 'important');
         } catch (e) { /* 忽略 */ }
         accentBtn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -7631,6 +7612,21 @@ function openPanel() {
     panel.classList.add('is-open');
     mask.classList.add('is-open');
     nqcOpenedAt = Date.now(); // 刚打开的短暂窗口内忽略「点空白收起」，避免唤出手势自身合成的 click 立刻把面板关掉
+    // 滑入是合成层动画：先让位移起步，列表 / 身份 / 存档计数统一挪到下一帧再刷新，
+    // 避免开面板这一下同步重建列表 DOM、把起始帧顶住（以前点开时会先顿一下再滑）
+    if (nqcOpenRefreshRaf) {
+        try { cancelAnimationFrame(nqcOpenRefreshRaf); } catch (e) { /* 忽略 */ }
+        nqcOpenRefreshRaf = 0;
+    }
+    nqcOpenRefreshRaf = requestAnimationFrame(() => {
+        nqcOpenRefreshRaf = 0;
+        if (!panelVisible()) return;
+        nqcRefreshOnOpen();
+    });
+}
+
+// 开面板后的内容刷新（下一帧执行）
+function nqcRefreshOnOpen() {
     // 当前停在主题页就刷新角色主题（指令页照旧刷新指令），都不重建面板
     try {
         if (activePage === 3) {
@@ -7657,6 +7653,11 @@ function closePanel() {
     // 现在只要面板可见或 isOpen 为真，都强制收一次，重复调用零成本
     if (!isOpen && !panelVisible()) return;
     isOpen = false;
+    // 收起时把还没执行的开面板刷新取消掉，避免关掉之后又重建一次列表
+    if (nqcOpenRefreshRaf) {
+        try { cancelAnimationFrame(nqcOpenRefreshRaf); } catch (e) { /* 忽略 */ }
+        nqcOpenRefreshRaf = 0;
+    }
     if (panel) panel.classList.remove('is-open', 'nqc-dragging');
     if (mask) mask.classList.remove('is-open');
     nqcSwipeReset();
