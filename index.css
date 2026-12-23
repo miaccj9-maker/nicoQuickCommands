@@ -4956,3 +4956,84 @@
 /* 搜索框里的图标原来靠 fill 上色，改描边后要把颜色补回来 */
 #nqc-panel :is(.nqc-arc-search, .nqc-theme-search, .nqc-hot-search) svg { color: #8e8e93; }
 #nqc-panel.night :is(.nqc-arc-search, .nqc-theme-search, .nqc-hot-search) svg { color: #7c7c84; }
+
+/* ============================================================
+   v1.19.6 · 存档卡操作区挪到气泡底部一行
+   原来「加载 + 置顶/收藏/锁定/删除」竖着贴在卡片右侧，标题一长、
+   或者出现「当前」徽标时，两边就挤在一起甚至压住徽标。
+   现在改成气泡底部独立一行：加载在左，四个图标在右，
+   任何标题长度都不会再和徽标抢位置。
+   ============================================================ */
+#nqc-panel .nqc-msg {
+    flex-wrap: wrap;
+    row-gap: 0;
+}
+#nqc-panel .nqc-msg-main {
+    flex: 1 1 0;
+}
+#nqc-panel .nqc-msg-actions {
+    flex: 0 0 100%;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 2px;
+    align-self: auto;
+    box-sizing: border-box;
+    padding: 3px 0 0 40px;
+    margin-top: 1px;
+}
+#nqc-panel .nqc-msg-actions .nqc-msg-load {
+    grid-column: auto;
+    width: auto;
+    flex: 0 0 auto;
+    margin-right: auto;
+    padding: 5px 13px;
+    border-radius: 999px;
+    font-size: 11px;
+    line-height: 1.15;
+}
+#nqc-panel .nqc-msg-actions .nqc-msg-pin,
+#nqc-panel .nqc-msg-actions .nqc-msg-fav,
+#nqc-panel .nqc-msg-actions .nqc-msg-lock,
+#nqc-panel .nqc-msg-actions .nqc-msg-del {
+    width: 24px;
+    height: 24px;
+    flex: 0 0 auto;
+}
+/* 存档头：标题与计数都允许收缩，绝不和「＋ 新聊天」/ 刷新挤成一团 */
+#nqc-panel .nqc-arc-bar {
+    gap: 8px;
+}
+#nqc-panel .nqc-arc-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+#nqc-panel .nqc-arc-stats {
+    min-width: 0;
+    flex: 0 1 auto;
+}
+/* 指令气泡：手机上收窄一点、字号收半档，别顶满整行 */
+#nqc-panel .nqc-item {
+    max-width: 85%;
+}
+#nqc-panel .nqc-item-text {
+    font-size: 12.5px;
+    line-height: 1.5;
+}
+
+/* 存档头：选中角色名 / 子计数原本不会收缩（min-width:auto），
+   名字一长就顶出边界，被「＋ 新聊天」压在下面 —— 改成可收缩省略 */
+#nqc-panel .nqc-arc-sel-nm {
+    min-width: 0;
+    flex: 0 1 auto;
+    max-width: 46%;
+}
+#nqc-panel .nqc-arc-sel-sub {
+    min-width: 0;
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
