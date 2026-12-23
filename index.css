@@ -5037,3 +5037,34 @@
     overflow: hidden;
     text-overflow: ellipsis;
 }
+
+/* ============================================================
+   v1.19.7 · 页签只留线性图标
+   去掉 You / Can / You / Up 这类文字，四个页签各放一枚 20px 描边图标，
+   选中仍是文字时代那条底部粗线，只是收窄到与图标同宽。
+   ============================================================ */
+#nqc-panel .nqc-tab {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 38px !important;
+    padding: 0 !important;
+    line-height: 1 !important;
+}
+#nqc-panel .nqc-tab > svg {
+    width: 20px;
+    height: 20px;
+    display: block;
+    fill: none !important;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+#nqc-panel .nqc-tab.active > svg {
+    stroke-width: 2;
+}
+#nqc-panel .nqc-tab.active::after {
+    width: 22px;
+    height: 3px;
+}
