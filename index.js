@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.19.6';
+const MODULE_VERSION = '1.19.7';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -124,6 +124,14 @@ const NIGHT_ICON_SUN = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="
 // 主题绑定页用小图标（细线 SVG，不依赖主题的 Font Awesome）
 const NQC_SVG_SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.4"/><path d="M15.9 15.9 20 20"/></svg>';
 const NQC_SVG_REFRESH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>';
+
+/* 页签图标：线性矢量，描边 1.8，颜色跟随 currentColor（浅色深灰 / 夜间浅白） */
+const NQC_TAB_ICONS = {
+    1: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.6 4.5h12.8A1.6 1.6 0 0 1 20 6.1v8.6a1.6 1.6 0 0 1-1.6 1.6H11l-4.6 3.4v-3.4H5.6A1.6 1.6 0 0 1 4 14.7V6.1a1.6 1.6 0 0 1 1.6-1.6Z"/><path d="M8 9h8M8 12h5"/></svg>',
+    2: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 4.5h11v15l-5.5-4.1-5.5 4.1z"/></svg>',
+    3: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.2" y="4.2" width="8.4" height="8.4" rx="2.1"/><rect x="11.4" y="11.4" width="8.4" height="8.4" rx="2.1"/></svg>',
+    4: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.2v11.2"/><path d="M7.4 11.4 12 16l4.6-4.6"/><path d="M4.6 19.6h14.8"/></svg>'
+};
 const NQC_SVG_CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5 11-11"/></svg>';
 // 兼容旧数据：缺 nightMode 字段时补默认（日间）
 if (typeof settings.nightMode !== 'boolean') settings.nightMode = false;
@@ -498,7 +506,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.19.6';
+    var MODULE_VERSION = '1.19.7';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -6127,20 +6135,38 @@ async function nqrReload(name) {
             throw new Error('新版本里找不到 ' + hooks.activate + '()');
         }
 
-        // 2) 旧实例卸妆：同一个 URL 命中浏览器模块缓存，拿到的就是正在运行的那一份
+        // 2) 旧实例卸妆：优先卸「当前真正在跑的那一份」
+        //    import(jsUrl) 命中的是模块缓存里的第一份，连续热更两次就卸错人，
+        //    上一份会带着自己的监听和面板继续活着，于是界面越更越乱。
         try {
-            const oldModule = await import(jsUrl);
-            const dispose = oldModule && oldModule[hooks.disable];
-            if (typeof dispose === 'function') await dispose();
+            const live = window.__nqcLive;
+            if (live && typeof live.disable === 'function') {
+                await live.disable();
+            } else {
+                const oldModule = await import(jsUrl);
+                const dispose = oldModule && oldModule[hooks.disable];
+                if (typeof dispose === 'function') await dispose();
+            }
         } catch (e) {
             console.warn('[nicoQuickCommands] 旧实例清理失败（继续装新的）', e);
         }
+        // 2.5) 兜一层：把可能残留的旧面板 / 遮罩收干净，别让它们压在聊天区上
+        try {
+            Array.prototype.slice.call(document.querySelectorAll('#nqc-panel, #nqc-mask')).forEach(function (n) { n.remove(); });
+        } catch (e) { /* 忽略 */ }
 
         // 3) 换样式
         if (cssUrl) nqrSwapStyle(cssUrl, versionRaw);
 
         // 4) 新实例上岗
         await nextModule[hooks.activate]();
+        // 4.5) 换代后只保留最新的一份面板与遮罩（多重面板会让聊天区看起来错位 / 被盖）
+        try {
+            const ps = document.querySelectorAll('#nqc-panel');
+            for (let i = 1; i < ps.length; i++) ps[i].remove();
+            const ms = document.querySelectorAll('#nqc-mask');
+            for (let i = 1; i < ms.length; i++) ms[i].remove();
+        } catch (e) { /* 忽略 */ }
 
         const cost = Math.round(((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - t0);
         settings.hotFav = name;
@@ -7050,10 +7076,10 @@ function buildPanel() {
         NIGHT_ICON_MOON +
         '</button>' +
         '<div class="nqc-tabs" id="nqc-tabs">' +
-        '<button type="button" class="nqc-tab active" data-pg="1">You</button>' +
-        '<button type="button" class="nqc-tab" data-pg="2">Can</button>' +
-        '<button type="button" class="nqc-tab" data-pg="3">You</button>' +
-        '<button type="button" class="nqc-tab" data-pg="4">Up</button>' +
+        '<button type="button" class="nqc-tab active" data-pg="1" title="指令" aria-label="指令">' + NQC_TAB_ICONS[1] + '</button>' +
+        '<button type="button" class="nqc-tab" data-pg="2" title="指令 · 第二页" aria-label="指令 · 第二页">' + NQC_TAB_ICONS[2] + '</button>' +
+        '<button type="button" class="nqc-tab" data-pg="3" title="主题绑定" aria-label="主题绑定">' + NQC_TAB_ICONS[3] + '</button>' +
+        '<button type="button" class="nqc-tab" data-pg="4" title="热更新" aria-label="热更新">' + NQC_TAB_ICONS[4] + '</button>' +
         '</div>' +
         '<div class="nqc-list" id="nqc-list"></div>' +
         '<div class="nqc-theme" id="nqc-theme">' +
@@ -8032,6 +8058,13 @@ export async function destroy() {
         }
         nqcSwipeReset();
     } catch (e) {}
+    // 热更换代时可能留下上一轮的节点：连残留一起清，别让旧面板 / 遮罩盖在聊天区上
+    try {
+        Array.prototype.slice.call(document.querySelectorAll('#nqc-panel, #nqc-mask')).forEach(function (n) {
+            try { n.remove(); } catch (e) { /* 忽略 */ }
+        });
+    } catch (e) { /* 忽略 */ }
+    try { if (window.__nqcLive && window.__nqcLive.disable === destroy) delete window.__nqcLive; } catch (e) { /* 忽略 */ }
 }
 
 /* ---------- 头像增强（原 nico-st-avatar-plus v1.7.5，已并入本扩展） ----------
@@ -8067,6 +8100,9 @@ function nqcMountAvatarPlus() {
 
 export async function init() {
     console.log(`[${MODULE_NAME}] v${MODULE_VERSION} 初始化中...`);
+    // 记下「当前真正在跑的这一份」，热更时据此精确卸妆：
+    // 浏览器模块缓存里 import(jsUrl) 拿到的可能是早就交替掉的第一份，卸了个空壳。
+    try { window.__nqcLive = { version: MODULE_VERSION, disable: destroy }; } catch (e) { /* 忽略 */ }
 
     buildPanel();
     renderList();
