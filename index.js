@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.24.1';
+const MODULE_VERSION = '1.24.2';
 // 这一份实例的身份证：热更换代后旧实例的 destroy 可能晚到，
 // 只认自己建的节点，才不会把新实例刚挂上的面板一起清掉（清掉就再也拉不出侧边栏）
 const NQC_OWNER = 'o' + Math.random().toString(36).slice(2, 9);
@@ -510,7 +510,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.24.1';
+    var MODULE_VERSION = '1.24.2';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -8273,6 +8273,19 @@ function nqcMountAvatarPlus() {
     import(url).catch(function (e) { console.warn('[nqc-av] 头像增强脚本加载失败', e); });
 }
 
+/* 样式表跟着版本走：浏览器会把扩展的 index.css 留在缓存里，
+   版本没换 URL 时就可能继续用旧样式（改了却看不见变化）。这里给自家样式补上版本参数。 */
+function nqcSyncOwnStyle() {
+    const links = Array.prototype.slice.call(document.querySelectorAll('link[rel="stylesheet"]'));
+    links.forEach(function (l) {
+        const raw = l.getAttribute('href') || '';
+        if (raw.indexOf('nicoQuickCommands') < 0) return;
+        if (raw.indexOf('v=' + MODULE_VERSION) >= 0) return;
+        const base = raw.split('?')[0];
+        try { l.href = base + '?v=' + encodeURIComponent(MODULE_VERSION); } catch (e) { /* 忽略 */ }
+    });
+}
+
 function nqrNextFrame() {
     return new Promise(function (resolve) {
         try {
@@ -8291,6 +8304,8 @@ export async function init() {
     console.log(`[${MODULE_NAME}] v${MODULE_VERSION} 初始化中...`);
     try { window.__nqcLive = { version: MODULE_VERSION, disable: destroy }; } catch (e) { /* 忽略 */ }
 
+    // 先给自家样式表补版本参数，避免浏览器继续用缓存里的旧 CSS
+    try { nqcSyncOwnStyle(); } catch (e) { /* 忽略 */ }
     buildPanel();
     renderList();
     bindGesture();
