@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.19.8';
+const MODULE_VERSION = '1.19.9';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -157,6 +157,9 @@ let idCharImg = null;
 let idUserImg = null;
 let addBtn = null;
 let addRow = null;
+let addBar = null;
+let addDelBtn = null;
+let delMode = false; // 指令删除模式：由底部 ✕ 打开，气泡上的删除键只在这一模式里出现
 let inputEl = null;
 let isOpen = false;
 let activePage = 1; // 当前页：1=第一页 2=第二页
@@ -499,7 +502,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.19.8';
+    var MODULE_VERSION = '1.19.9';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -7116,9 +7119,14 @@ function buildPanel() {
         '<button type="button" class="nqc-row-btn confirm" id="nqc-confirm" title="确认添加"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 9.6 17 19 6.8"/></svg></button>' +
         '<button type="button" class="nqc-row-btn" id="nqc-cancel" title="取消"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6.6 6.6 17.4 17.4M17.4 6.6 6.6 17.4"/></svg></button>' +
         '</div>' +
-        '<button type="button" class="nqc-add-btn" id="nqc-add-btn">' +
-        '<svg class="nqc-add-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13"/></svg><span>新增指令</span>' +
+        '<div class="nqc-add-bar" id="nqc-add-bar">' +
+        '<button type="button" class="nqc-add-btn" id="nqc-add-btn" title="新增指令" aria-label="新增指令">' +
+        '<svg class="nqc-add-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13"/></svg>' +
         '</button>' +
+        '<button type="button" class="nqc-add-del" id="nqc-add-del" title="删除指令" aria-label="删除指令" aria-pressed="false">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6.6 6.6 17.4 17.4M17.4 6.6 6.6 17.4"/></svg>' +
+        '</button>' +
+        '</div>' +
         '<div class="nqc-arc" id="nqc-arc">' +
         '<div class="nqc-arc-bar">' +
         '<span class="nqc-arc-title" id="nqc-arc-title">聊天存档</span>' +
@@ -7158,6 +7166,8 @@ function buildPanel() {
     }
     addBtn = panel.querySelector('#nqc-add-btn');
     addRow = panel.querySelector('#nqc-add-row');
+    addBar = panel.querySelector('#nqc-add-bar');
+    addDelBtn = panel.querySelector('#nqc-add-del');
     inputEl = panel.querySelector('#nqc-input');
 
     // 页签：切换第一页/第二页（两页指令相互独立，切换只重渲染列表）
@@ -7243,10 +7253,19 @@ function buildPanel() {
 
     // 新增指令：展开输入行
     addBtn.addEventListener('click', () => {
+        nqcSetDelMode(false);
         addRow.classList.add('show');
-        addBtn.style.display = 'none';
+        if (addBar) addBar.style.display = 'none';
         inputEl.focus();
     });
+
+    // ✕：进入 / 退出「删除指令」模式，气泡上的删除键只在这时出现
+    if (addDelBtn) {
+        addDelBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            nqcSetDelMode(!delMode);
+        });
+    }
 
     // 确认新增
     panel.querySelector('#nqc-confirm').addEventListener('click', addCommand);
@@ -7276,6 +7295,7 @@ function getCommands() {
 
 function switchPage(pg) {
     if (pg === activePage) return; // 同页不重复渲染，零开销
+    nqcSetDelMode(false); // 离开当前页就退出删除模式，别把状态带过去
     activePage = pg;
     cancelAdd();
     if (pg !== 1) {
@@ -7406,6 +7426,15 @@ function bindIdentityEvents() {
     identityBound = identityListeners.length > 0;
 }
 
+function nqcSetDelMode(on) {
+    delMode = !!on;
+    if (listEl) listEl.classList.toggle('nqc-del-mode', delMode);
+    if (addDelBtn) {
+        addDelBtn.classList.toggle('on', delMode);
+        addDelBtn.setAttribute('aria-pressed', delMode ? 'true' : 'false');
+    }
+}
+
 function addCommand() {
     const text = inputEl.value.trim();
     if (!text) return;
@@ -7422,7 +7451,8 @@ function addCommand() {
 
 function cancelAdd() {
     addRow.classList.remove('show');
-    addBtn.style.display = '';
+    if (addBar) addBar.style.display = '';
+    else if (addBtn) addBtn.style.display = '';
     inputEl.value = '';
 }
 
@@ -7462,8 +7492,9 @@ function renderList() {
         item.appendChild(textSpan);
         item.appendChild(delBtn);
 
-        // 点击：注入酒馆输入框
+        // 点击：注入酒馆输入框（删除模式下只在气泡里点 ✕，不注入）
         item.addEventListener('click', () => {
+            if (delMode) return;
             injectToChatInput(cmd);
         });
 
