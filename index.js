@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.20.0';
+const MODULE_VERSION = '1.21.0';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -502,7 +502,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.20.0';
+    var MODULE_VERSION = '1.21.0';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -7104,6 +7104,16 @@ function nqcDestroyTheme() {
 
 // ========== 面板构建 ==========
 
+const NQC_STAR_ROW = (function () {
+    let out = '';
+    for (let i = 1; i <= 8; i++) {
+        out += '<svg class="nqc-star s' + i + '" viewBox="0 0 24 24" aria-hidden="true">'
+            + '<path d="M12 2.4c.7 4.7 2.5 6.5 7.2 7.2-4.7.7-6.5 2.5-7.2 7.2-.7-4.7-2.5-6.5-7.2-7.2 4.7-.7 6.5-2.5 7.2-7.2Z"/>'
+            + '</svg>';
+    }
+    return out;
+})();
+
 function buildPanel() {
     // 防御：清理可能残留的重复面板
     const stale = document.getElementById('nqc-panel');
@@ -7186,6 +7196,7 @@ function buildPanel() {
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6.6 6.6 17.4 17.4M17.4 6.6 6.6 17.4"/></svg>' +
         '</button>' +
         '</div>' +
+        '<div class="nqc-divider" id="nqc-divider">' + NQC_STAR_ROW + '</div>' +
         '<div class="nqc-arc" id="nqc-arc">' +
         '<div class="nqc-arc-bar">' +
         '<span class="nqc-arc-title" id="nqc-arc-title">聊天存档</span>' +
@@ -7372,6 +7383,11 @@ function updateTabs() {
     tabBtns.forEach((btn) => {
         btn.classList.toggle('active', (Number(btn.dataset.pg) || 1) === activePage);
     });
+    // 页签底下的白色滑块靠这个变量平移（0~3），纯 CSS 过渡，不重建任何节点
+    try {
+        const box = document.getElementById('nqc-tabs');
+        if (box) box.style.setProperty('--nqc-tab-i', String(Math.max(0, Math.min(3, (Number(activePage) || 1) - 1))));
+    } catch (e) { /* 忽略 */ }
 }
 
 // ========== 顶部身份区：用户面具 ⇄ 当前角色 ==========

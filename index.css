@@ -5254,3 +5254,346 @@
 #nqc-panel.hot-mode .nqc-add-bar {
     display: none !important;
 }
+
+/* ============================================================
+   v1.21.0 · 参考侧栏皮肤（Qixian 风格）
+   纯白画布 / 极细描边 / 灰色胶囊页签 + 白色滑块 / 中性左尾气泡 /
+   胶囊输入 + 圆形按钮 / 星芒分割线 / 环形头像与资料卡
+   结构、页签文字与全部功能保持原样；夜间同款反色
+   ============================================================ */
+
+#nqc-panel {
+    background: #ffffff !important;
+    border: 1px solid rgba(17, 17, 17, 0.06) !important;
+    border-left: none !important;
+    box-shadow: 6px 0 28px rgba(0, 0, 0, 0.12) !important;
+    font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", sans-serif !important;
+}
+#nqc-panel.night {
+    background: #0f0f11 !important;
+    border-color: rgba(255, 255, 255, 0.06) !important;
+    box-shadow: 6px 0 28px rgba(0, 0, 0, 0.52) !important;
+}
+
+/* ---------- 顶栏 ---------- */
+#nqc-panel .nqc-id {
+    margin: 16px 0 10px 16px !important;
+    gap: 10px !important;
+    align-items: center !important;
+}
+#nqc-panel .nqc-id-av {
+    width: 34px !important;
+    height: 34px !important;
+    border: 0 !important;
+    box-shadow: 0 0 0 1.5px #ffffff, 0 0 0 2.5px #e6e6e6 !important;
+}
+#nqc-panel .nqc-id-av.user { margin-left: -10px !important; }
+#nqc-panel .nqc-id-nm {
+    font-size: 12px !important;
+    font-weight: 600 !important;
+    letter-spacing: 0 !important;
+    color: #111111 !important;
+}
+#nqc-panel.night .nqc-id-av { border-color: #0f0f11 !important; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14) !important; }
+#nqc-panel.night .nqc-id-nm { color: #f5f5f7 !important; }
+
+#nqc-panel .nqc-night-btn {
+    top: 14px !important;
+    right: 14px !important;
+    width: 26px !important;
+    height: 26px !important;
+    border: 1px solid #e6e6e6 !important;
+    border-radius: 50% !important;
+    background: #fafafa !important;
+    color: #333333 !important;
+    opacity: 1 !important;
+}
+#nqc-panel .nqc-night-btn:hover { background: #f1f1f3 !important; color: #111111 !important; }
+#nqc-panel .nqc-accent-btn {
+    top: 14px !important;
+    right: 46px !important;
+    height: 26px !important;
+    padding: 0 9px !important;
+    border: 1px solid #e6e6e6 !important;
+    background: #fafafa !important;
+    color: #333333 !important;
+    font-size: 9.5px !important;
+    font-weight: 600 !important;
+}
+#nqc-panel .nqc-accent-btn:hover { background: #f1f1f3 !important; color: #111111 !important; }
+#nqc-panel.night .nqc-night-btn,
+#nqc-panel.night .nqc-accent-btn {
+    border-color: rgba(255, 255, 255, 0.1) !important;
+    background: rgba(255, 255, 255, 0.06) !important;
+    color: #d1d1d6 !important;
+}
+
+/* ---------- 页签：灰底胶囊 + 白色滑块 ---------- */
+#nqc-panel .nqc-tabs {
+    position: relative !important;
+    display: grid !important;
+    grid-template-columns: repeat(4, 1fr) !important;
+    gap: 0 !important;
+    padding: 3px !important;
+    margin: 0 16px 10px !important;
+    background: #f1f1f1 !important;
+    border: 0 !important;
+    border-radius: 999px !important;
+    overflow: hidden !important;
+}
+#nqc-panel .nqc-tabs::before {
+    content: "" !important;
+    display: block !important;
+    position: absolute !important;
+    top: 3px !important;
+    bottom: 3px !important;
+    left: 3px !important;
+    width: calc((100% - 6px) / 4) !important;
+    background: #ffffff !important;
+    border-radius: 999px !important;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.09) !important;
+    transform: translateX(calc(var(--nqc-tab-i, 0) * 100%)) !important;
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), background 0.24s ease !important;
+    pointer-events: none !important;
+}
+#nqc-panel .nqc-tab,
+#nqc-panel .nqc-tab.active {
+    position: relative !important;
+    z-index: 1 !important;
+    height: 30px !important;
+    border: 0 !important;
+    border-radius: 999px !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: #777777 !important;
+    font-size: 11px !important;
+    font-weight: 500 !important;
+    letter-spacing: 0.01em !important;
+    transition: color 0.22s ease !important;
+}
+#nqc-panel .nqc-tab:hover,
+#nqc-panel .nqc-tab:focus,
+#nqc-panel .nqc-tab:focus-visible {
+    background: transparent !important;
+    color: #111111 !important;
+    outline: none !important;
+}
+#nqc-panel .nqc-tab.active {
+    color: #111111 !important;
+    font-weight: 700 !important;
+}
+#nqc-panel.night .nqc-tabs { background: #1c1c1e !important; }
+#nqc-panel.night .nqc-tabs::before {
+    background: #3a3a3c !important;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5) !important;
+}
+#nqc-panel.night .nqc-tab,
+#nqc-panel.night .nqc-tab:hover { color: #8e8e93 !important; }
+#nqc-panel.night .nqc-tab.active { color: #ffffff !important; }
+
+/* ---------- 指令气泡：中性卡片、左下小尾 ---------- */
+#nqc-panel .nqc-item {
+    max-width: 100% !important;
+    align-self: stretch !important;
+    background: #f4f4f6 !important;
+    border: 1px solid rgba(17, 17, 17, 0.05) !important;
+    border-radius: 16px 16px 16px 5px !important;
+    padding: 10px 14px !important;
+    margin-bottom: 9px !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.03) !important;
+    transition: background 0.2s ease, transform 0.16s ease, box-shadow 0.2s ease, border-color 0.2s ease !important;
+}
+#nqc-panel .nqc-item:hover {
+    background: #ededf0 !important;
+    transform: translateY(-1px) !important;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05) !important;
+}
+#nqc-panel .nqc-item:active { transform: none !important; background: #e8e8ec !important; }
+#nqc-panel .nqc-item-text {
+    font-size: 12px !important;
+    line-height: 1.55 !important;
+    color: #111111 !important;
+}
+#nqc-panel .nqc-item.is-empty {
+    background: transparent !important;
+    border: 1px dashed #e2e2e2 !important;
+    box-shadow: none !important;
+    color: #999999 !important;
+    transform: none !important;
+}
+#nqc-panel.night .nqc-item,
+#nqc-panel.night .nqc-item:hover,
+#nqc-panel.night .nqc-item:active {
+    background: #1b1b1d !important;
+    border-color: rgba(255, 255, 255, 0.06) !important;
+}
+#nqc-panel.night .nqc-item:hover { background: #232326 !important; }
+#nqc-panel.night .nqc-item-text { color: #f2f2f7 !important; }
+#nqc-panel.night .nqc-item.is-empty {
+    background: transparent !important;
+    border-color: rgba(255, 255, 255, 0.14) !important;
+    color: #8e8e93 !important;
+}
+
+/* 删除模式：虚线红框 + 红色圆叉 */
+#nqc-panel .nqc-list.nqc-del-mode .nqc-item {
+    border-style: dashed !important;
+    border-color: rgba(217, 67, 67, 0.48) !important;
+}
+#nqc-panel .nqc-list.nqc-del-mode .nqc-item-del {
+    width: 22px !important;
+    height: 22px !important;
+    border: 1px solid rgba(220, 60, 60, 0.25) !important;
+    border-radius: 50% !important;
+    background: rgba(220, 60, 60, 0.08) !important;
+    color: #d94343 !important;
+    opacity: 1 !important;
+}
+#nqc-panel .nqc-list.nqc-del-mode .nqc-item-del:hover {
+    background: rgba(220, 60, 60, 0.16) !important;
+    color: #d94343 !important;
+}
+
+/* ---------- 底部：胶囊新增 + 圆形删除模式 ---------- */
+#nqc-panel .nqc-add-bar { gap: 8px !important; margin: 0 16px 14px !important; }
+#nqc-panel .nqc-add-btn {
+    height: 42px !important;
+    border: 1px solid #e6e6e6 !important;
+    border-radius: 999px !important;
+    background: #fafafa !important;
+    color: #111111 !important;
+    box-shadow: none !important;
+    font-size: 12px !important;
+}
+#nqc-panel .nqc-add-btn:hover { background: #f2f2f4 !important; border-color: #d8d8dc !important; }
+#nqc-panel .nqc-add-btn:active { background: #eaeaee !important; }
+#nqc-panel .nqc-add-del {
+    flex: 0 0 42px !important;
+    width: 42px !important;
+    height: 42px !important;
+    border: 1px solid #e6e6e6 !important;
+    border-radius: 50% !important;
+    background: #fafafa !important;
+    color: #555555 !important;
+    box-shadow: none !important;
+}
+#nqc-panel .nqc-add-del:hover { background: #f2f2f4 !important; color: #111111 !important; }
+#nqc-panel .nqc-add-del.on {
+    background: #111111 !important;
+    border-color: #111111 !important;
+    color: #ffffff !important;
+}
+#nqc-panel.night .nqc-add-btn,
+#nqc-panel.night .nqc-add-del {
+    border-color: rgba(255, 255, 255, 0.1) !important;
+    background: rgba(255, 255, 255, 0.06) !important;
+    color: #f2f2f7 !important;
+}
+#nqc-panel.night .nqc-add-btn:hover,
+#nqc-panel.night .nqc-add-del:hover { background: rgba(255, 255, 255, 0.12) !important; }
+#nqc-panel.night .nqc-add-del.on {
+    background: #f5f5f7 !important;
+    border-color: #f5f5f7 !important;
+    color: #111111 !important;
+}
+
+/* ---------- 新增输入行：胶囊输入框 + 圆形按钮 ---------- */
+#nqc-panel .nqc-add-row { padding: 8px 16px 12px !important; gap: 8px !important; }
+#nqc-panel .nqc-input {
+    height: 34px !important;
+    border: 1px solid #e6e6e6 !important;
+    border-radius: 999px !important;
+    background: #fafafa !important;
+    padding: 0 14px !important;
+    font-size: 11.5px !important;
+    color: #111111 !important;
+    box-shadow: none !important;
+}
+#nqc-panel .nqc-input:focus {
+    border-color: #007aff !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+}
+#nqc-panel .nqc-row-btn {
+    width: 34px !important;
+    height: 34px !important;
+    border: 1px solid #e6e6e6 !important;
+    border-radius: 50% !important;
+    background: #fafafa !important;
+    color: #555555 !important;
+}
+#nqc-panel .nqc-row-btn:hover { background: #f2f2f4 !important; color: #111111 !important; }
+#nqc-panel .nqc-row-btn.confirm {
+    background: #007aff !important;
+    border-color: #007aff !important;
+    color: #ffffff !important;
+}
+#nqc-panel .nqc-row-btn.confirm:hover { background: #0068d9 !important; border-color: #0068d9 !important; }
+#nqc-panel.night .nqc-input,
+#nqc-panel.night .nqc-row-btn {
+    border-color: rgba(255, 255, 255, 0.1) !important;
+    background: rgba(255, 255, 255, 0.06) !important;
+    color: #f2f2f7 !important;
+}
+#nqc-panel.night .nqc-input:focus { border-color: #0a84ff !important; background: rgba(255, 255, 255, 0.1) !important; }
+#nqc-panel.night .nqc-row-btn.confirm { background: #0a84ff !important; border-color: #0a84ff !important; color: #ffffff !important; }
+
+/* ---------- 星芒分割线 ---------- */
+#nqc-panel .nqc-divider {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin: 10px 16px 6px;
+    padding: 2px 4px;
+}
+#nqc-panel .nqc-divider svg { display: block; flex: 0 0 auto; fill: currentColor; stroke: none; }
+#nqc-panel .nqc-star.s1 { width: 13px; height: 13px; color: #141418; }
+#nqc-panel .nqc-star.s2 { width: 8px; height: 8px; color: #34343c; }
+#nqc-panel .nqc-star.s3 { width: 15px; height: 15px; color: #52525b; }
+#nqc-panel .nqc-star.s4 { width: 6px; height: 6px; color: #71717a; }
+#nqc-panel .nqc-star.s5 { width: 11px; height: 11px; color: #8c8c96; }
+#nqc-panel .nqc-star.s6 { width: 7px; height: 7px; color: #a8a8b2; }
+#nqc-panel .nqc-star.s7 { width: 12px; height: 12px; color: #c4c4ce; }
+#nqc-panel .nqc-star.s8 { width: 5px; height: 5px; color: #dfdfe6; }
+#nqc-panel.night .nqc-star.s1 { color: #f5f5f7; }
+#nqc-panel.night .nqc-star.s2 { color: #d1d1d6; }
+#nqc-panel.night .nqc-star.s3 { color: #aeaeb2; }
+#nqc-panel.night .nqc-star.s4 { color: #8e8e93; }
+#nqc-panel.night .nqc-star.s5 { color: #6e6e73; }
+#nqc-panel.night .nqc-star.s6 { color: #545458; }
+#nqc-panel.night .nqc-star.s7 { color: #3e3e42; }
+#nqc-panel.night .nqc-star.s8 { color: #2c2c2e; }
+#nqc-panel.theme-mode .nqc-divider,
+#nqc-panel.hot-mode .nqc-divider { display: none !important; }
+
+/* ---------- 头像环 / 资料卡 / 热更行：同一套卡片语言 ---------- */
+#nqc-panel .nqc-rail-av {
+    transition: box-shadow 0.2s ease, transform 0.18s ease !important;
+}
+#nqc-panel .nqc-rail:hover .nqc-rail-av { box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.12) !important; }
+#nqc-panel .nqc-rail.active .nqc-rail-av { box-shadow: 0 0 0 1.5px #007aff !important; }
+#nqc-panel.night .nqc-rail.active .nqc-rail-av { box-shadow: 0 0 0 1.5px #0a84ff !important; }
+
+#nqc-panel .nqc-ip {
+    background: #ffffff !important;
+    border: 1px solid #e6e6e6 !important;
+    border-radius: 10px !important;
+    box-shadow: none !important;
+}
+#nqc-panel.night .nqc-ip {
+    background: #141416 !important;
+    border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+#nqc-panel .nqc-hot-row {
+    border: 1px solid #ececec !important;
+    border-radius: 10px !important;
+    background: #fafafa !important;
+}
+#nqc-panel .nqc-hot-row:hover { background: #f5f5f5 !important; border-color: #d0d0d0 !important; }
+#nqc-panel.night .nqc-hot-row {
+    border-color: rgba(255, 255, 255, 0.08) !important;
+    background: rgba(255, 255, 255, 0.04) !important;
+}
