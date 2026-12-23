@@ -78,7 +78,10 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.24.0';
+const MODULE_VERSION = '1.24.1';
+// 这一份实例的身份证：热更换代后旧实例的 destroy 可能晚到，
+// 只认自己建的节点，才不会把新实例刚挂上的面板一起清掉（清掉就再也拉不出侧边栏）
+const NQC_OWNER = 'o' + Math.random().toString(36).slice(2, 9);
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -507,7 +510,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.24.0';
+    var MODULE_VERSION = '1.24.1';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -6154,6 +6157,11 @@ async function nqrReload(name) {
             throw new Error('新版本里找不到 ' + hooks.activate + '()');
         }
 
+        // 1.5) 留一份上一版模块：新版本万一在 activate 里抛错，
+        //      可以把旧版重新叫起来，不至于热更完只剩一个空页面、侧边栏再也拉不出来
+        let prevModule = null;
+        try { prevModule = await import(jsUrl); } catch (e) { prevModule = null; }
+
         // 2) 旧实例卸妆：优先卸「当前真正在跑的那一份」
         //    import(jsUrl) 命中的是模块缓存里的第一份，连续热更两次就卸错人，
         //    上一份会带着自己的监听和面板继续活着，于是界面越更越乱。
@@ -6185,8 +6193,24 @@ async function nqrReload(name) {
             if (!cssNow || !cssPrev || cssNow !== cssPrev) nqrSwapStyle(cssUrl, versionRaw);
         }
 
-        // 4) 新实例上岗
-        await nextModule[hooks.activate]();
+        // 4) 新实例上岗：挂了就把上一版叫回来，面板与手势都不至于丢
+        try {
+            await nextModule[hooks.activate]();
+        } catch (activateErr) {
+            console.warn('[nicoQuickCommands] 新版本启动失败，尝试回滚上一版', activateErr);
+            let rolledBack = false;
+            try {
+                if (prevModule && prevModule !== nextModule && typeof prevModule[hooks.activate] === 'function') {
+                    await prevModule[hooks.activate]();
+                    rolledBack = true;
+                }
+            } catch (e2) { /* 回滚也失败就交给下面抛错 */ }
+            if (rolledBack) {
+                nqrTip('新版本没能启动，已回到上一版（界面可继续用）', 'bad');
+                return;
+            }
+            throw activateErr;
+        }
         // 4.5) 换代后只保留最新的一份面板与遮罩（多重面板会让聊天区看起来错位 / 被盖）
         try {
             const ps = document.querySelectorAll('#nqc-panel');
@@ -7104,10 +7128,12 @@ function buildPanel() {
 
     mask = document.createElement('div');
     mask.id = 'nqc-mask';
+    mask.dataset.nqcOwn = NQC_OWNER;
     document.body.appendChild(mask);
 
     panel = document.createElement('div');
     panel.id = 'nqc-panel';
+    panel.dataset.nqcOwn = NQC_OWNER;
     panel.innerHTML =
         '<div id="nqc-handle"></div>' +
         '<div class="nqc-id" id="nqc-id">' +
@@ -8202,9 +8228,11 @@ export async function destroy() {
         }
         nqcSwipeReset();
     } catch (e) {}
-    // 热更换代时可能留下上一轮的节点：连残留一起清，别让旧面板 / 遮罩盖在聊天区上
+    // 热更换代时可能留下上一轮的节点：只清「自己这一份」的残留。
+    // 以前这里把页面上所有 #nqc-panel / #nqc-mask 一并清掉，旧实例的 destroy 晚到一步
+    // 就会连新实例刚建好的面板一起删，侧边栏从此拉不出来 —— 现在按实例身份证收尾。
     try {
-        Array.prototype.slice.call(document.querySelectorAll('#nqc-panel, #nqc-mask')).forEach(function (n) {
+        Array.prototype.slice.call(document.querySelectorAll('[data-nqc-own="' + NQC_OWNER + '"]')).forEach(function (n) {
             try { n.remove(); } catch (e) { /* 忽略 */ }
         });
     } catch (e) { /* 忽略 */ }
