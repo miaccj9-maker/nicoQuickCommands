@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.19.9';
+const MODULE_VERSION = '1.19.10';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -502,7 +502,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.19.9';
+    var MODULE_VERSION = '1.19.10';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -5305,7 +5305,7 @@ var nqcArchive = (function(){
             '</div>' +
             '<div class="nqc-cal-wk"><i>S</i><i>M</i><i>T</i><i>W</i><i>T</i><i>F</i><i>S</i></div>' +
             '<div class="nqc-cal-g">' + cells + '</div>' +
-            '<div class="nqc-cal-ft">加入 ' + insCalDay(meetMs) + '</div>';
+            '<div class="nqc-cal-ft">相识于 ' + insCalDay(meetMs) + '</div>';
     }
     function insClear(){
         document.removeEventListener('keydown', insOnKey, true);
