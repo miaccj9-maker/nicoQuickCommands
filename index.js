@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.18.5';
+const MODULE_VERSION = '1.19.0';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -498,7 +498,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.18.5';
+    var MODULE_VERSION = '1.19.0';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -5255,17 +5255,58 @@ var nqcArchive = (function(){
         });
     }
     function insSum(avatar, chats){
-        var floors = 0, last = 0;
+        var floors = 0, last = 0, first = 0;
         for(var i=0;i<chats.length;i++){
             var it = chats[i] || {};
             var n = Number(it.chat_items);
             if(Number.isFinite(n) && n > 0) floors += n;
             var t = toMs(it.last_mes);
             if(t > last) last = t;
+            if(t > 0 && (!first || t < first)) first = t;
         }
-        return { avatar: avatar, chats: chats, saves: chats.length, floors: floors, last: last, err: false };
+        return { avatar: avatar, chats: chats, saves: chats.length, floors: floors, last: last, first: first, err: false };
     }
 
+    /* 相遇日历：默认停在相遇那一个月，可左右翻；相遇那天用心形框住 */
+    var insCalYM = 0;
+    var insMeetMs = 0;
+    var INS_CAL_MN = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    function insCalDay(ms){
+        var d = new Date(ms);
+        return d.getFullYear() + '.' + String(d.getMonth() + 1).padStart(2, '0') + '.' + String(d.getDate()).padStart(2, '0');
+    }
+    function insCalPaint(card, meetMs){
+        var box = card ? card.querySelector('#nqc-ip-cal') : null;
+        if(!box) return;
+        if(!meetMs){ box.innerHTML = ''; box.style.display = 'none'; return; }
+        box.style.display = '';
+        var d = new Date(meetMs);
+        if(!insCalYM) insCalYM = d.getFullYear() * 12 + d.getMonth();
+        var y = Math.floor(insCalYM / 12);
+        var m = ((insCalYM % 12) + 12) % 12;
+        var startDow = new Date(y, m, 1).getDay();
+        var daysIn = new Date(y, m + 1, 0).getDate();
+        var meetDay = (d.getFullYear() === y && d.getMonth() === m) ? d.getDate() : 0;
+        var cells = '';
+        for(var i = 0; i < 42; i++){
+            var dn = i - startDow + 1;
+            if(dn < 1 || dn > daysIn){ cells += '<span class="nqc-cal-d is-void"></span>'; continue; }
+            cells += (dn === meetDay)
+                ? ('<span class="nqc-cal-d is-meet"><svg class="nqc-cal-heart" viewBox="0 0 24 22" aria-hidden="true"><path d="M12 20.4S3.4 14.9 3.4 8.8A4.95 4.95 0 0 1 12 5.5a4.95 4.95 0 0 1 8.6 3.3c0 6.1-8.6 11.6-8.6 11.6z"/></svg><i>' + dn + '</i></span>')
+                : ('<span class="nqc-cal-d">' + dn + '</span>');
+        }
+        box.innerHTML =
+            '<div class="nqc-cal-hd">' +
+                '<span class="nqc-cal-t">' + INS_CAL_MN[m] + ' ' + y + '</span>' +
+                '<span class="nqc-cal-nav">' +
+                    '<button type="button" class="nqc-cal-btn" data-cal="-1" aria-label="上个月"><svg viewBox="0 0 24 24"><path d="M15 5.5 8.5 12 15 18.5"/></svg></button>' +
+                    '<button type="button" class="nqc-cal-btn" data-cal="1" aria-label="下个月"><svg viewBox="0 0 24 24"><path d="M9 5.5 15.5 12 9 18.5"/></svg></button>' +
+                '</span>' +
+            '</div>' +
+            '<div class="nqc-cal-wk"><i>S</i><i>M</i><i>T</i><i>W</i><i>T</i><i>F</i><i>S</i></div>' +
+            '<div class="nqc-cal-g">' + cells + '</div>' +
+            '<div class="nqc-cal-ft">加入 ' + insCalDay(meetMs) + '</div>';
+    }
     function insClear(){
         document.removeEventListener('keydown', insOnKey, true);
         if(insEl && insEl.parentNode){ try{ insEl.parentNode.removeChild(insEl); }catch(e){} }
@@ -5303,6 +5344,7 @@ var nqcArchive = (function(){
             '</div>' +
             '<div class="nqc-ip-today"><span class="nqc-ip-today-k">今日在线</span><b class="nqc-ip-today-v">0m</b></div>' +
             '<div class="nqc-ip-meta"></div>' +
+            '<div class="nqc-ip-cal" id="nqc-ip-cal"></div>' +
             '<div class="nqc-ip-acts">' +
                 '<button type="button" class="nqc-ip-btn is-primary" data-act="latest">继续聊天</button>' +
                 '<button type="button" class="nqc-ip-btn" data-act="list">存档列表</button>' +
@@ -5334,6 +5376,8 @@ var nqcArchive = (function(){
 
         insEl = card;
         insAvatar = target;
+        insCalYM = 0;
+        insMeetMs = 0;
 
         var xBtn = card.querySelector('.nqc-ip-x');
         if(xBtn) xBtn.addEventListener('click', function(e){ e.stopPropagation(); insClear(); });
@@ -5350,6 +5394,13 @@ var nqcArchive = (function(){
         var av = card.querySelector('.nqc-ip-av');
         if(av) av.addEventListener('error', function(){ av.src = '/img/user-default.png'; });
         insBindHandle(card);
+        card.addEventListener('click', function(e){
+            var b = e.target && e.target.closest ? e.target.closest('[data-cal]') : null;
+            if(!b) return;
+            e.stopPropagation();
+            insCalYM += Number(b.getAttribute('data-cal')) || 0;
+            insCalPaint(card, insMeetMs);
+        });
 
         var arc = document.getElementById('nqc-arc');
         if(arc) arc.classList.add('has-ip');
@@ -5404,6 +5455,9 @@ var nqcArchive = (function(){
             if(metaEl) metaEl.textContent = data.err
                 ? '存档读取失败 · 点右上角 ↻ 重试'
                 : (data.last ? ('最近活跃 ' + (formatDateTime(data.last) || insFmtDay(data.last))) : '还没有开始这段故事');
+            /* 加入日期优先取角色卡的创建时间，老卡没有这个字段才退回最早那份存档 */
+            insMeetMs = toMs((insCharOf(avatar) || {}).create_date) || data.first || 0;
+            insCalPaint(card, insMeetMs);
         }).catch(function(){
             if(!insEl || insAvatar !== avatar) return;
             insBusy = false;
@@ -7003,10 +7057,10 @@ function buildPanel() {
         NIGHT_ICON_MOON +
         '</button>' +
         '<div class="nqc-tabs" id="nqc-tabs">' +
-        '<button type="button" class="nqc-tab active" data-pg="1">第1页</button>' +
-        '<button type="button" class="nqc-tab" data-pg="2">第2页</button>' +
-        '<button type="button" class="nqc-tab" data-pg="3">主题绑定</button>' +
-        '<button type="button" class="nqc-tab" data-pg="4">热更</button>' +
+        '<button type="button" class="nqc-tab active" data-pg="1">You</button>' +
+        '<button type="button" class="nqc-tab" data-pg="2">Can</button>' +
+        '<button type="button" class="nqc-tab" data-pg="3">You</button>' +
+        '<button type="button" class="nqc-tab" data-pg="4">Up</button>' +
         '</div>' +
         '<div class="nqc-list" id="nqc-list"></div>' +
         '<div class="nqc-theme" id="nqc-theme">' +
