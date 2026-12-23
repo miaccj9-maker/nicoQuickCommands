@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.19.4';
+const MODULE_VERSION = '1.19.5';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -498,7 +498,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.19.4';
+    var MODULE_VERSION = '1.19.5';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -7463,6 +7463,15 @@ function renderList() {
 
     listEl.appendChild(fragment);
     updateTabs();
+    try { nqcSyncFlowClass(); } catch (e) { /* 忽略 */ }
+}
+
+/* 整页滚动只该在资料卡展开时生效；每次重绘后按真实状态校正一次，
+   避免热更、换角色、外部改 DOM 之后留下不该有的滚动容器 */
+function nqcSyncFlowClass() {
+    var p = document.getElementById('nqc-panel');
+    if (!p) return;
+    p.classList.toggle('nqc-flow', !!p.querySelector('.nqc-ip.is-show'));
 }
 
 // ========== 注入输入框 ==========
