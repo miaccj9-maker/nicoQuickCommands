@@ -4700,3 +4700,23 @@
 }
 
 #nqc-panel .nqc-tab:first-child { padding-left: 0 !important; }
+
+/* ============================================================
+   v1.19.1 页签改为四等分均布，标题重心居中；日历只留加入那一个月
+   ============================================================ */
+
+#nqc-panel .nqc-tabs {
+    justify-content: stretch !important;
+    gap: 0 !important;
+}
+
+#nqc-panel .nqc-tab {
+    flex: 1 1 0 !important;
+    padding: 0 !important;
+    text-align: center !important;
+}
+
+#nqc-panel .nqc-tab:first-child { padding-left: 0 !important; }
+
+/* 日历头部只留月份，右侧不再有翻月箭头 */
+#nqc-panel .nqc-cal-hd { justify-content: flex-start !important; }
