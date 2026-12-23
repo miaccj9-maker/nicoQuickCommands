@@ -5149,3 +5149,108 @@
 #nqc-panel .nqc-tabs::after {
     border-radius: 999px !important;
 }
+
+/* ============================================================
+   v1.19.9 · 删除指令收进底部 ✕
+   气泡上的 ✕ 不再常驻（每条都挂一个太吵），改成底部两个按钮：
+   ＋（新增）与 ✕（删除模式）。点 ✕ 后整页进入删除模式，
+   气泡右侧才出现 ✕，再点一次退出。
+   ============================================================ */
+#nqc-panel .nqc-item-del {
+    display: none !important;
+}
+#nqc-panel .nqc-list.nqc-del-mode .nqc-item-del {
+    display: flex !important;
+    width: 20px;
+    height: 20px;
+    margin-left: 2px;
+    opacity: 0.8;
+}
+#nqc-panel .nqc-list.nqc-del-mode .nqc-item-del:hover {
+    opacity: 1;
+    background: rgba(255, 255, 255, 0.18);
+}
+#nqc-panel.night .nqc-list.nqc-del-mode .nqc-item-del:hover {
+    background: rgba(0, 0, 0, 0.12);
+}
+#nqc-panel .nqc-list.nqc-del-mode .nqc-item {
+    cursor: default;
+}
+#nqc-panel .nqc-list.nqc-del-mode .nqc-item:active {
+    transform: none;
+}
+
+/* 底部两个按钮：＋ 占据剩余宽度，✕ 固定一格 */
+#nqc-panel .nqc-add-bar {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    margin: 0 12px 12px;
+    flex-shrink: 0;
+}
+#nqc-panel .nqc-add-bar .nqc-add-btn {
+    flex: 1 1 auto;
+    margin: 0;
+    gap: 0;
+}
+#nqc-panel .nqc-add-btn .nqc-add-icon {
+    width: 15px;
+    height: 15px;
+}
+#nqc-panel .nqc-add-del {
+    flex: 0 0 56px;
+    width: 56px;
+    height: 42px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: 16px;
+    background: rgba(120, 120, 128, 0.12);
+    color: #1c1c1e;
+    box-shadow: inset 0 0 0 1px rgba(60, 60, 67, 0.05);
+    cursor: pointer;
+    font-family: inherit;
+    -webkit-tap-highlight-color: transparent;
+    transition: background 0.16s ease, color 0.16s ease;
+}
+#nqc-panel .nqc-add-del svg {
+    width: 15px;
+    height: 15px;
+    display: block;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.9;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+#nqc-panel .nqc-add-del:hover {
+    background: rgba(120, 120, 128, 0.18);
+}
+#nqc-panel .nqc-add-del:active {
+    background: rgba(120, 120, 128, 0.24);
+}
+#nqc-panel .nqc-add-del.on {
+    background: var(--nqc-accent, #111111);
+    color: var(--nqc-accent-ink, #ffffff);
+    box-shadow: none;
+}
+#nqc-panel.night .nqc-add-del {
+    background: rgba(255, 255, 255, 0.09);
+    color: #f5f5f7;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+#nqc-panel.night .nqc-add-del:hover {
+    background: rgba(255, 255, 255, 0.14);
+}
+#nqc-panel.night .nqc-add-del.on {
+    background: var(--nqc-accent, #f5f5f7);
+    color: var(--nqc-accent-ink, #111111);
+    box-shadow: none;
+}
+/* 主题页 / 热更页：整条入口一起收起 */
+#nqc-panel.theme-mode .nqc-add-bar,
+#nqc-panel.hot-mode .nqc-add-bar {
+    display: none !important;
+}
