@@ -4720,3 +4720,59 @@
 
 /* 日历头部只留月份，右侧不再有翻月箭头 */
 #nqc-panel .nqc-cal-hd { justify-content: flex-start !important; }
+
+/* ============================================================
+   v1.19.2 日历整体收小一档；资料卡展开时整块面板一起上下滚，
+   指令跟着往上走，日历与头像区能完整露出来
+   ============================================================ */
+
+#nqc-panel .nqc-ip-cal { margin: 6px 0 0; }
+#nqc-panel .nqc-cal-t { font-size: 13.5px; }
+#nqc-panel .nqc-cal-wk { margin: 2px 0 0; }
+#nqc-panel .nqc-cal-wk i { font-size: 9px; }
+#nqc-panel .nqc-cal-d { height: 26px; font-size: 11px; }
+#nqc-panel .nqc-cal-heart { width: 28px; height: 26px; }
+#nqc-panel .nqc-cal-d.is-meet i { font-size: 9.5px; transform: translateY(-1px); }
+#nqc-panel .nqc-cal-ft { margin-top: 3px; font-size: 9px; }
+
+/* 整页滚动模式 */
+#nqc-panel.nqc-flow {
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+}
+
+#nqc-panel.nqc-flow .nqc-id,
+#nqc-panel.nqc-flow .nqc-tabs { flex: 0 0 auto; }
+
+#nqc-panel.nqc-flow .nqc-list {
+    flex: 0 0 auto;
+    overflow: visible;
+    -webkit-mask-image: none;
+    mask-image: none;
+}
+
+#nqc-panel.nqc-flow .nqc-arc,
+#nqc-panel.nqc-flow .nqc-arc.is-open,
+#nqc-panel.nqc-flow .nqc-arc.has-ip {
+    flex: 0 0 auto;
+    min-height: 0;
+}
+
+#nqc-panel.nqc-flow .nqc-arc-panel,
+#nqc-panel.nqc-flow .nqc-arc.has-ip .nqc-arc-panel {
+    flex: 0 0 auto;
+    overflow: visible;
+}
+
+#nqc-panel.nqc-flow .nqc-arc-list {
+    flex: 0 0 auto;
+    overflow: visible;
+}
+
+/* 存档列表太长时自己滚，别把整页撑到看不见底 */
+#nqc-panel.nqc-flow .nqc-arc.has-ip .nqc-arc-list {
+    max-height: 46vh;
+    overflow-y: auto;
+}
