@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.19.1';
+const MODULE_VERSION = '1.19.2';
 
 // 默认指令（可增删，改动保存在扩展设置中，本地持久化）
 const DEFAULT_COMMANDS = [
@@ -498,7 +498,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.19.1';
+    var MODULE_VERSION = '1.19.2';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -5310,6 +5310,8 @@ var nqcArchive = (function(){
         try{
             var arc = document.getElementById('nqc-arc');
             if(arc) arc.classList.remove('has-ip');
+            var pnlFlow = document.getElementById('nqc-panel');
+            if(pnlFlow) pnlFlow.classList.remove('nqc-flow');
         }catch(e){}
     }
     function insOnKey(e){
@@ -5392,6 +5394,9 @@ var nqcArchive = (function(){
 
         var arc = document.getElementById('nqc-arc');
         if(arc) arc.classList.add('has-ip');
+        /* 资料卡展开时整块面板一起滚，指令跟着往上走，日历能看全 */
+        var pnlFlow = document.getElementById('nqc-panel');
+        if(pnlFlow) pnlFlow.classList.add('nqc-flow');
         /* 从顶部头像进入时存档区可能还是收起的：顺手把这一角色的存档区展开，
            否则卡片会被 display:none 的容器藏住 */
         if(activeAvatar !== target){
@@ -7254,6 +7259,10 @@ function switchPage(pg) {
     if (pg === activePage) return; // 同页不重复渲染，零开销
     activePage = pg;
     cancelAdd();
+    if (pg !== 1) {
+        var pnlLeave = document.getElementById('nqc-panel');
+        if (pnlLeave) pnlLeave.classList.remove('nqc-flow');
+    }
     nqcCloseThemePicker(); // 离开主题页时收起可能存在的选择弹窗
     nqcSyncThemeMode();    // 只切显隐/选中态，不重建面板
     if (pg === 3) nqcRenderThemeView(); // 主题页：只重渲染角色主题列表
