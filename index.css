@@ -4937,3 +4937,22 @@
         left: -392px;
     }
 }
+
+/* ============================================================
+   v1.19.5 修图标：这些位置的 svg 原本被 fill:currentColor 灌成实心，
+   线性图标一换上就糊成一个色块 —— 统一改回描边
+   ============================================================ */
+
+#nqc-panel :is(.nqc-arc-rf, .nqc-theme-rf, .nqc-hot-scan) svg,
+#nqc-panel :is(.nqc-arc-search, .nqc-theme-search, .nqc-hot-search) svg,
+#nqc-panel.night :is(.nqc-arc-search, .nqc-theme-search, .nqc-hot-search) svg {
+    fill: none !important;
+    stroke: currentColor !important;
+    stroke-width: 1.7 !important;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+/* 搜索框里的图标原来靠 fill 上色，改描边后要把颜色补回来 */
+#nqc-panel :is(.nqc-arc-search, .nqc-theme-search, .nqc-hot-search) svg { color: #8e8e93; }
+#nqc-panel.night :is(.nqc-arc-search, .nqc-theme-search, .nqc-hot-search) svg { color: #7c7c84; }
