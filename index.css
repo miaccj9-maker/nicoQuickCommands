@@ -5068,3 +5068,84 @@
     width: 22px;
     height: 3px;
 }
+
+/* ============================================================
+   v1.19.8 · 页签回到胶囊
+   外层一条灰色胶囊底，里面四个英文短标题均分；选中的那一个是
+   高亮的实色小胶囊（浅色黑胶囊白字 / 夜间白胶囊黑字），
+   不再用底部粗线，图标方案一并撤掉。
+   ============================================================ */
+#nqc-panel .nqc-tabs {
+    display: flex;
+    gap: 2px !important;
+    padding: 3px !important;
+    margin: 0 12px 6px !important;
+    background: rgba(118, 118, 128, 0.14) !important;
+    border: 0 !important;
+    border-bottom: 0 !important;
+    border-radius: 999px !important;
+}
+#nqc-panel .nqc-tab {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 30px !important;
+    padding: 0 !important;
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    border-radius: 999px !important;
+    color: #6e6e73 !important;
+    font-family: inherit;
+    font-size: 12.5px !important;
+    font-weight: 600 !important;
+    letter-spacing: 0 !important;
+    line-height: 1 !important;
+    text-align: center;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.16s ease, color 0.16s ease;
+}
+#nqc-panel .nqc-tab:hover {
+    color: #1c1c1e !important;
+    background: rgba(118, 118, 128, 0.12) !important;
+}
+#nqc-panel .nqc-tab.active {
+    background: var(--nqc-accent, #111111) !important;
+    color: var(--nqc-accent-ink, #ffffff) !important;
+    font-weight: 700 !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12) !important;
+}
+#nqc-panel .nqc-tab.active::after {
+    content: none !important;
+    display: none !important;
+}
+#nqc-panel.night .nqc-tabs {
+    background: rgba(255, 255, 255, 0.10) !important;
+    border-bottom: 0 !important;
+}
+#nqc-panel.night .nqc-tab {
+    color: #8e8e93 !important;
+}
+#nqc-panel.night .nqc-tab:hover {
+    color: #ffffff !important;
+    background: rgba(255, 255, 255, 0.08) !important;
+}
+#nqc-panel.night .nqc-tab.active {
+    background: var(--nqc-accent, #f5f5f7) !important;
+    color: var(--nqc-accent-ink, #111111) !important;
+    box-shadow: none !important;
+}
+
+/* 老规则里 #nqc-panel .nqc-tab.active 把圆角压成 6px 6px 0 0（选择器比单类更重），
+   这里用同样的权重再压回来，选中胶囊才是完整的半圆 */
+#nqc-panel .nqc-tab.active,
+#nqc-panel .nqc-tab:focus,
+#nqc-panel .nqc-tab:focus-visible,
+#nqc-panel .nqc-tabs,
+#nqc-panel .nqc-tabs::before,
+#nqc-panel .nqc-tabs::after {
+    border-radius: 999px !important;
+}
