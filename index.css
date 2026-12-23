@@ -5277,7 +5277,7 @@
 
 /* ---------- 顶栏 ---------- */
 #nqc-panel .nqc-id {
-    margin: 16px 0 10px 16px !important;
+    margin: 12px 0 8px 16px !important;
     gap: 10px !important;
     align-items: center !important;
 }
@@ -5335,7 +5335,7 @@
     grid-template-columns: repeat(4, 1fr) !important;
     gap: 0 !important;
     padding: 3px !important;
-    margin: 0 16px 10px !important;
+    margin: 0 16px 8px !important;
     background: #f1f1f1 !important;
     border: 0 !important;
     border-radius: 999px !important;
@@ -5389,7 +5389,13 @@
 }
 #nqc-panel.night .nqc-tab,
 #nqc-panel.night .nqc-tab:hover { color: #8e8e93 !important; }
-#nqc-panel.night .nqc-tab.active { color: #ffffff !important; }
+/* 夜间老规则里选中页签还留着「白胶囊」底色（选择器比单类更重），
+   会把滑块整个盖住、白字直接看不见 —— 这里压回透明，只由滑块表示选中 */
+#nqc-panel.night .nqc-tab.active {
+    background: transparent !important;
+    color: #ffffff !important;
+    box-shadow: none !important;
+}
 
 /* ---------- 指令气泡：中性卡片、左下小尾 ---------- */
 #nqc-panel .nqc-item {
@@ -5545,9 +5551,12 @@
     align-items: center;
     justify-content: center;
     gap: 10px;
-    margin: 10px 16px 6px;
-    padding: 2px 4px;
+    margin: 6px 16px 2px;
+    padding: 0 4px;
+    min-height: 15px;
 }
+/* 指令区可收缩：星芒分割线与存档条永远留在可视范围内，不被挤出面板 */
+#nqc-panel .nqc-list { min-height: 0; }
 #nqc-panel .nqc-divider svg { display: block; flex: 0 0 auto; fill: currentColor; stroke: none; }
 #nqc-panel .nqc-star.s1 { width: 13px; height: 13px; color: #141418; }
 #nqc-panel .nqc-star.s2 { width: 8px; height: 8px; color: #34343c; }
