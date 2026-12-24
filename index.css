@@ -6267,3 +6267,6 @@
 #nqc-panel.night.night .nqc-accent-btn:hover,
 #nqc-panel.night.night .nqc-night-btn:hover { background: rgba(255, 255, 255, 0.1) !important; color: #ffffff !important; }
 #nqc-panel.night.night .nqc-accent-btn.is-theme { color: #ffffff !important; }
+/* v1.24.5 存档头尾巴上那句「N 个有存档 / 共 N 个角色」不再显示 */
+#nqc-panel .nqc-arc-stats,
+#nqc-panel .nqc-arc.is-open .nqc-arc-stats { display: none !important; }
