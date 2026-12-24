@@ -6090,13 +6090,15 @@
 #nqc-panel .nqc-list.nqc-del-mode .nqc-item { padding-right: 38px !important; }
 
 /* ---------- 2) 星芒线下的一条发丝线 ---------- */
+/* v1.24.7 分割线只留星芒：下面那根发丝线整条撤掉（日间/夜间都不要） */
 #nqc-panel .nqc-divider {
     gap: 9px !important;
     margin: 12px 16px 12px !important;
-    padding: 0 0 11px !important;
-    border-bottom: 1px solid rgba(17, 17, 17, 0.085) !important;
+    padding: 0 !important;
+    border-bottom: 0 !important;
+    box-shadow: none !important;
 }
-#nqc-panel.night .nqc-divider { border-bottom-color: rgba(255, 255, 255, 0.11) !important; }
+#nqc-panel.night .nqc-divider { border-bottom: 0 !important; border-bottom-color: transparent !important; }
 /* 存档条原有那根上边线撤掉，避免与上面这根重影 */
 #nqc-panel .nqc-arc,
 #nqc-panel.night .nqc-arc { border-top-color: transparent !important; }

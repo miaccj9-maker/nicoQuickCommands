@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.24.6';
+const MODULE_VERSION = '1.24.7';
 // 这一份实例的身份证：热更换代后旧实例的 destroy 可能晚到，
 // 只认自己建的节点，才不会把新实例刚挂上的面板一起清掉（清掉就再也拉不出侧边栏）
 const NQC_OWNER = 'o' + Math.random().toString(36).slice(2, 9);
@@ -148,7 +148,7 @@ if (!Array.isArray(settings.commands) || settings.commands.length === 0) {
 if (!Array.isArray(settings.commands2)) settings.commands2 = [];
 
 // ========== 参数 ==========
-const EDGE_WIDTH = 40;      // 左边缘触发宽度（px）
+const EDGE_WIDTH = 56;      // 左边缘触发宽度（px）：40 太窄，手机上常"差几像素就唤不出"
 const SWIPE_THRESHOLD = 30; // 向右滑动打开阈值（px）
 const CLOSE_SWIPE_THRESHOLD = 60; // 向左滑动收起阈值（px，快速轻扫按 70% 判定）
 const PANEL_HIDDEN_OFFSET = 342; // 与 CSS #nqc-panel left:-342px 保持一致
@@ -510,7 +510,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.24.6';
+    var MODULE_VERSION = '1.24.7';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -7880,7 +7880,10 @@ function injectToChatInput(text) {
 // ========== 开关 ==========
 
 function openPanel() {
-    if (isOpen) return;
+    /* 以前只认 isOpen：某次被外部改 class 或热更打断后变量残留 true，
+       之后怎么划都唤不出。现在只要 DOM 上没开，就把状态纠正过来照常打开。 */
+    if (isOpen && panelVisible()) return;
+    if (!panelVisible()) isOpen = false;
     isOpen = true;
     panel.classList.add('is-open');
     mask.classList.add('is-open');
@@ -7894,7 +7897,12 @@ function openPanel() {
     nqcOpenRefreshRaf = requestAnimationFrame(() => {
         nqcOpenRefreshRaf = 0;
         if (!panelVisible()) return;
-        nqcRefreshOnOpen();
+        const run = () => { if (panelVisible()) nqcRefreshOnOpen(); };
+        // 列表/身份/存档数是纯刷新，等这一帧站稳再干：rAF 里直接重建 DOM 会和滑入动画抢主线程
+        if (typeof window.requestIdleCallback === 'function') {
+            try { window.requestIdleCallback(run, { timeout: 220 }); return; } catch (e) { /* 走下面的兜底 */ }
+        }
+        setTimeout(run, 0);
     });
 }
 
@@ -7976,7 +7984,7 @@ function nqcCloseSwipeMove(e) {
 
 const handlers = {
     ts(e) {
-        if (isOpen) { nqcCloseSwipeStart(e); return; } // 开着时：触摸左滑收起（触屏走 touch 事件更稳，pointer 会被滚动取消）
+        if (isOpen && panelVisible()) { nqcCloseSwipeStart(e); return; } // 开着时：触摸左滑收起（触屏走 touch 事件更稳，pointer 会被滚动取消）
         const touch = e.touches && e.touches[0];
         if (!touch) return;
         startX = touch.clientX;
@@ -7986,14 +7994,19 @@ const handlers = {
     },
     tm(e) {
         if (isOpen) { nqcCloseSwipeMove(e); return; }
-        if (!isEdgeTouch || isOpen) return;
-        if (ticking) return;
+        if (!isEdgeTouch) return;
         const touch = e.touches && e.touches[0];
         if (!touch) return;
+        // 每次 move 都记最新坐标：以前把首个 move 的坐标闭包进 rAF，
+        // 快划时后续更大的位移被 ticking 丢掉，判定永远差一点 —— 就是"有时划不出来"
+        nqcLiveX = touch.clientX;
+        nqcLiveY = touch.clientY;
+        if (ticking) return;
         window.requestAnimationFrame(() => {
+            ticking = false; // 先解锁，下一帧还能继续收手势
             try {
-                const diffX = touch.clientX - startX; // 向右滑为正
-                const diffY = Math.abs(startY - touch.clientY);
+                const diffX = nqcLiveX - startX; // 向右滑为正
+                const diffY = Math.abs(startY - nqcLiveY);
                 if (diffX > SWIPE_THRESHOLD && diffX > diffY) {
                     isEdgeTouch = false;
                     nqcArmOff();
@@ -8001,8 +8014,6 @@ const handlers = {
                 }
             } catch (err) {
                 console.warn('[nqc] 唤出面板失败', err);
-            } finally {
-                ticking = false; // 异常也必须解锁，否则后续手势全部失效
             }
         });
         ticking = true;
@@ -8038,6 +8049,7 @@ const handlers = {
     te() {
         csActive = false;
         csDir = 0;
+        ticking = false; // 抬手解锁：万一某一帧的 rAF 没跑到，后面手势也不会一直卡死
         nqcArmOff();
     },
 };
@@ -8187,6 +8199,7 @@ let swipeT = 0;
 let swipeDir = 0; // 0=未定 1=向右 -1=向左
 let nqcOpenedAt = 0;      // 面板打开时刻（毫秒）
 let nqcDownInside = false; // 本次手势的按下点是否在面板内
+let nqcLiveX = 0, nqcLiveY = 0; // 手势过程中最新的触点坐标（rAF 里读这个，避免拿到旧值）
 let nqcDownX = null;       // 本次手势起点（用于区分「点」和「拖」）
 let nqcDownY = null;
 let nqcMoved = 0;          // 本次手势累计位移
