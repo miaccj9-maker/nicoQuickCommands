@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.24.11';
+const MODULE_VERSION = '1.24.12';
 // 这一份实例的身份证：热更换代后旧实例的 destroy 可能晚到，
 // 只认自己建的节点，才不会把新实例刚挂上的面板一起清掉（清掉就再也拉不出侧边栏）
 const NQC_OWNER = 'o' + Math.random().toString(36).slice(2, 9);
@@ -510,7 +510,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.24.11';
+    var MODULE_VERSION = '1.24.12';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -8262,13 +8262,13 @@ function bindGesture() {
     const doc = document;
     if (doc._nqcHandlers) {
         const h = doc._nqcHandlers;
-        doc.removeEventListener('touchstart', h.ts);
-        doc.removeEventListener('touchmove', h.tm);
-        doc.removeEventListener('touchend', h.te);
-        doc.removeEventListener('touchcancel', h.te);
-        doc.removeEventListener('mousedown', h.md);
-        doc.removeEventListener('mousemove', h.mm);
-        doc.removeEventListener('mouseup', h.mu);
+        doc.removeEventListener('touchstart', h.ts, true);
+        doc.removeEventListener('touchmove', h.tm, true);
+        doc.removeEventListener('touchend', h.te, true);
+        doc.removeEventListener('touchcancel', h.te, true);
+        doc.removeEventListener('mousedown', h.md, true);
+        doc.removeEventListener('mousemove', h.mm, true);
+        doc.removeEventListener('mouseup', h.mu, true);
         if (h.pd) {
             doc.removeEventListener('pointerdown', h.pd, true);
             doc.removeEventListener('pointermove', h.pm, true);
@@ -8277,14 +8277,14 @@ function bindGesture() {
         }
     }
     doc._nqcHandlers = handlers;
-    // 全部 passive: true，杜绝阻塞主渲染线程
-    doc.addEventListener('touchstart', handlers.ts, { passive: true });
-    doc.addEventListener('touchmove', handlers.tm, { passive: true });
-    doc.addEventListener('touchend', handlers.te, { passive: true });
-    doc.addEventListener('touchcancel', handlers.te, { passive: true });
-    doc.addEventListener('mousedown', handlers.md, { passive: true });
-    doc.addEventListener('mousemove', handlers.mm, { passive: true });
-    doc.addEventListener('mouseup', handlers.mu, { passive: true });
+    // 全部 passive: true + 捕获阶段：其它扩展在冒泡阶段 stopPropagation 也掐不断边缘手势
+    doc.addEventListener('touchstart', handlers.ts, { passive: true, capture: true });
+    doc.addEventListener('touchmove', handlers.tm, { passive: true, capture: true });
+    doc.addEventListener('touchend', handlers.te, { passive: true, capture: true });
+    doc.addEventListener('touchcancel', handlers.te, { passive: true, capture: true });
+    doc.addEventListener('mousedown', handlers.md, { passive: true, capture: true });
+    doc.addEventListener('mousemove', handlers.mm, { passive: true, capture: true });
+    doc.addEventListener('mouseup', handlers.mu, { passive: true, capture: true });
     // pointer 兜底（捕获阶段，避免主题在冒泡阶段 stopPropagation 掉）
     if (window.PointerEvent) {
         doc.addEventListener('pointerdown', nqcArmPd, { capture: true, passive: true });
@@ -8525,13 +8525,13 @@ export async function destroy() {
         const doc = document;
         const h = doc._nqcHandlers;
         if (h) {
-            doc.removeEventListener('touchstart', h.ts);
-            doc.removeEventListener('touchmove', h.tm);
-            doc.removeEventListener('touchend', h.te);
-            doc.removeEventListener('touchcancel', h.te);
-            doc.removeEventListener('mousedown', h.md);
-            doc.removeEventListener('mousemove', h.mm);
-            doc.removeEventListener('mouseup', h.mu);
+            doc.removeEventListener('touchstart', h.ts, true);
+            doc.removeEventListener('touchmove', h.tm, true);
+            doc.removeEventListener('touchend', h.te, true);
+            doc.removeEventListener('touchcancel', h.te, true);
+            doc.removeEventListener('mousedown', h.md, true);
+            doc.removeEventListener('mousemove', h.mm, true);
+            doc.removeEventListener('mouseup', h.mu, true);
             if (h.pd) {
                 doc.removeEventListener('pointerdown', h.pd, true);
                 doc.removeEventListener('pointermove', h.pm, true);
@@ -8659,6 +8659,15 @@ function nqrNextFrame() {
 // 后面的步骤就该立刻收手，别往已经拆掉的实例上继续挂东西。
 function nqrIsLive() {
     try { return !!(window.__nqcLive && window.__nqcLive.disable === destroy); } catch (e) { return true; }
+}
+
+/* 模块一加载就把边缘手势挂住：init 被别的事打断、或其它扩展热更打断执行顺序，
+   手势依旧在，划一下能自己把面板装出来（openPanel → 自检 → 重建）。 */
+try {
+    if (!document._nqcHandlers) bindGesture();
+    try { window.__nqcWake = function () { try { openPanel(); } catch (e) { /* 忽略 */ } }; } catch (e) { /* 忽略 */ }
+} catch (e) {
+    console.warn('[nqc] 手势预挂失败，等 init 再挂', e);
 }
 
 export async function init() {
