@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.28.0';
+const MODULE_VERSION = '1.28.1';
 // 这一份实例的身份证：热更换代后旧实例的 destroy 可能晚到，
 // 只认自己建的节点，才不会把新实例刚挂上的面板一起清掉（清掉就再也拉不出侧边栏）
 const NQC_OWNER = 'o' + Math.random().toString(36).slice(2, 9);
@@ -510,7 +510,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.28.0';
+    var MODULE_VERSION = '1.28.1';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -7449,25 +7449,51 @@ function nqcMockBind(d) {
     }, true);
 }
 
+// 点击命中表：从最里面往外套，谁先命中就是谁
+var NQC_MOCK_HIT = [
+    ['#options_button', '魔法棒菜单'],
+    ['#extensionsMenu', '魔法棒菜单'],
+    ['#qr--bar', '快捷回复'],
+    ['#rightSendForm', '发送键'],
+    ['#send_but', '发送键'],
+    ['#send_textarea', '输入框'],
+    ['#leftSendForm', '输入框'],
+    ['#nonQRFormItems', '输入框'],
+    ['#form_sheld', '输入框'],
+    ['#send_form', '输入框'],
+    ['.mes_text', '气泡正文'],
+    ['.TH-streaming', '气泡正文'],
+    ['.mes_text_edit', '气泡正文'],
+    ['.mes_buttons', '消息按钮'],
+    ['.mes_button', '消息按钮'],
+    ['.mes_media_wrapper', '楼层信息'],
+    ['.mes_bias', '气泡底'],
+    ['.mes_info', '楼层信息'],
+    ['.timestamp', '角色名时间'],
+    ['.name_text', '角色名时间'],
+    ['.ch_name', '角色名时间'],
+    ['.mesAvatarWrapper', '头像'],
+    ['.mes_avatar', '头像'],
+    ['.avatar', '头像'],
+    ['.mes_block', '气泡底'],
+    ['.mes', '气泡']
+];
+
 function nqcMockResolve(el, d) {
     if (!el || !el.closest) return null;
-    var q = function (s) { return el.closest(s); };
-    var o;
-    if ((o = q('#options_button'))) return { use: '魔法棒菜单', el: o };
-    if ((o = q('#send_but'))) return { use: '发送键', el: o };
-    if ((o = q('#nonQRFormItems'))) return { use: '输入框', el: o };
-    if ((o = q('#send_form'))) return { use: '输入框', el: o };
-    var mes = q('.mes');
-    if (mes) {
-        var me = mes.getAttribute('is_user') === 'true';
-        if ((o = q('.mes_text'))) return { use: '气泡正文', el: o, mes: mes };
-        if ((o = q('.mesAvatarWrapper'))) return { use: '头像', el: o, mes: mes };
-        if ((o = q('.avatar'))) return { use: '头像', el: o, mes: mes };
-        if ((o = q('.ch_name'))) return { use: '角色名时间', el: o, mes: mes };
-        return { use: me ? '我的气泡' : '气泡底', el: mes, mes: mes };
+    var i, o;
+    for (i = 0; i < NQC_MOCK_HIT.length; i++) {
+        o = el.closest(NQC_MOCK_HIT[i][0]);
+        if (!o) continue;
+        var use = NQC_MOCK_HIT[i][1];
+        if (use === '气泡') {
+            use = o.getAttribute('is_user') === 'true' ? '我的气泡' : '气泡底';
+        }
+        return { use: use, el: o };
     }
-    if ((o = q('#top-bar'))) return { use: '顶栏', el: o };
-    if ((o = q('#top-settings-holder'))) return { use: '顶栏', el: o };
+    if ((o = el.closest('#chat'))) return { use: '气泡底', el: o };
+    if ((o = el.closest('#top-bar'))) return { use: '顶栏', el: o };
+    if ((o = el.closest('#sheld'))) return { use: '气泡底', el: o };
     return null;
 }
 
@@ -7492,32 +7518,30 @@ function nqcMockFind(use) {
     return best;
 }
 
-// 把点到的元素（含它的 ::before/::after、父级背景）实际用的颜色收集起来
+// 元素实际被哪些颜色画出来：记下「哪个节点 / 是不是伪元素」，后面才能要求选择器命中那个节点
 function nqcMockColorsOf(el, win) {
     var out = [];
-    var push = function (v) {
-        if (!v || v === 'transparent' || v.indexOf('rgba(0, 0, 0, 0)') === 0) return;
-        if (out.indexOf(v) < 0) out.push(v);
+    var push = function (node, color, pseudo) {
+        if (!color || color === 'transparent' || color.indexOf('rgba(0, 0, 0, 0)') === 0) return;
+        for (var i = 0; i < out.length; i++) {
+            if (out[i].node === node && out[i].color === color && out[i].pseudo === pseudo) return;
+        }
+        out.push({ node: node, color: color, pseudo: pseudo || '' });
     };
+    var texty = /mes_text|mes_text_edit|name_text|ch_name|timestamp|mes_info|send_textarea/i.test((el.id || '') + ' ' + (el.className || ''));
     var node = el;
     var deep = 0;
-    var texty = /mes_text|mes_text_edit|name_text|ch_name|timestamp|mes_info|send_textarea|#send_textarea/i.test((el.id || '') + ' ' + (el.className || ''));
     while (node && node.nodeType === 1 && deep < 5) {
         try {
             var cs = win.getComputedStyle(node);
-            if (texty && deep === 0) {
-                push(cs.color);
-                push(cs.backgroundColor);
-            } else {
-                push(cs.backgroundColor);
-            }
+            if (texty && deep === 0) push(node, cs.color, 'color');
+            push(node, cs.backgroundColor, '');
             ['::before', '::after'].forEach(function (ps) {
                 try {
                     var p = win.getComputedStyle(node, ps);
-                    if (p && p.content !== 'none') {
-                        push(p.backgroundColor);
-                        if (texty) push(p.color);
-                    }
+                    if (!p || p.content === 'none') return;
+                    push(node, p.backgroundColor, ps);
+                    if (texty) push(node, p.color, ps + ':color');
                 } catch (e) { /* 忽略 */ }
             });
         } catch (e) { /* 忽略 */ }
@@ -7527,38 +7551,62 @@ function nqcMockColorsOf(el, win) {
     return out;
 }
 
-// 在全部色板里找颜色一样的那个色块；优先「选择器真的命中这个元素」和用途对得上的
-function nqcMockFindColor(colors, use, el) {
-    if (!colors || !colors.length) return null;
+// 找出「颜色一样 + 那条选择器真的画在这个节点上」的色块
+function nqcMockFindColor(cands, use, el) {
+    if (!cands || !cands.length) return null;
     var st = nqcColorState;
-    var want = colors.map(function (c) { return nqcColorParse(c); }).filter(Boolean);
     var best = null;
     (st.mods || []).forEach(function (mod) {
         Object.keys(mod.items).forEach(function (k) {
             var it = mod.items[k];
             var c = nqcColorParse(it.text);
-            if (!c) return;
-            var hit = false;
-            var exact = false;
-            want.forEach(function (w) {
-                if (Math.abs(w.r - c.r) < 2 && Math.abs(w.g - c.g) < 2 && Math.abs(w.b - c.b) < 2) {
-                    hit = true;
-                    if (Math.abs((w.a == null ? 1 : w.a) - (c.a == null ? 1 : c.a)) < 0.03) exact = true;
+            if (!c || !it.sels) return;
+            cands.forEach(function (cd, idx) {
+                var want = nqcColorParse(cd.color);
+                if (!want) return;
+                if (Math.abs(want.r - c.r) > 2 || Math.abs(want.g - c.g) > 2 || Math.abs(want.b - c.b) > 2) return;
+                var exact = Math.abs((want.a == null ? 1 : want.a) - (c.a == null ? 1 : c.a)) < 0.04;
+                for (var i = 0; i < it.sels.length; i++) {
+                    var sel = it.sels[i];
+                    if (!sel) continue;
+                    var ps = cd.pseudo.indexOf('::') === 0 ? cd.pseudo.slice(0, cd.pseudo.indexOf(':color') > 0 ? cd.pseudo.indexOf(':color') : cd.pseudo.length) : '';
+                    var ok = false;
+                    if (ps) {
+                        ok = sel.indexOf(ps) >= 0 && (function () {
+                            try { return cd.node.matches(sel.replace(/::?(before|after)/g, '').trim()); } catch (e) { return false; }
+                        })();
+                    } else {
+                        try { ok = cd.node.matches(sel); } catch (e) { ok = false; }
+                    }
+                    if (!ok) continue;
+                    // 命中那条选择器 = 就是它画的；伪元素和父级都给折扣，
+                    // 免得点名字被楼上 .mes::after 的装饰层抢走
+                    var score = 6000 - idx * 90 + (exact ? 400 : 0);
+                    if (ps) score -= 3600;
+                    if (idx > 0) score -= 500;
+                    // 气泡底就是楼层自己的装饰层画的，这条别被上面那刀砍掉
+                    if (ps && cd.node && cd.node.classList && cd.node.classList.contains('mes') &&
+                        (use === '气泡底' || use === '我的气泡' || use === '气泡')) score += 3400;
+                    if (it.use === use) score += 1500;
+                    else if (use) score -= 900;
+                    score += it.count;
+                    var useOk = it.use === use;
+                    if (!best || score > best.score) best = { mod: mod.name, it: it, score: score, sel: sel, useOk: useOk };
+                    break;
                 }
             });
-            if (!hit) return;
-            // 选择器能不能真的命中点到的这个元素——命中的那条就是画它的那条
-            var selHit = false;
-            if (el && it.sels && it.sels.length) {
-                for (var i = 0; i < it.sels.length; i++) {
-                    try { if (el.matches(it.sels[i])) { selHit = true; break; } } catch (e) { /* 选择器残缺就跳过 */ }
-                }
-            }
-            var score = it.count + (exact ? 800 : 0) + (it.use === use ? 2500 : 0) + (selHit ? 4000 : 0);
-            if (!best || score > best.score) best = { mod: mod.name, it: it, score: score };
         });
     });
     return best;
+}
+
+// 这块界面属于哪个模块（用来给找不到单独颜色的元素兜底）
+function nqcMockModuleOf(el) {
+    if (!el || !el.closest) return '';
+    if (el.closest('#chat')) return '聊天气泡';
+    if (el.closest('#form_sheld') || el.closest('#send_form')) return '输入条';
+    if (el.closest('#top-bar')) return '顶栏';
+    return '';
 }
 
 // 点中界面某块 → 展开对应模块 → 点开那个色块（复用已有内联滑条）
@@ -7568,14 +7616,28 @@ function nqcMockOpen(use, el) {
     if (el) {
         try {
             hit = nqcMockFindColor(nqcMockColorsOf(el, el.ownerDocument.defaultView), use, el);
-            // 颜色撞得太泛（既没命中那条选择器、用途也不对），不如按用途找
-            if (hit && hit.score < 800) hit = null;
+            // 颜色对上了但用途完全不是这块（常见于透明元素撞到父级颜色），改按用途找
+            if (hit && !hit.useOk && nqcMockFind(use)) hit = null;
         } catch (e) { hit = null; }
     }
     if (!hit) hit = nqcMockFind(use);
     if (!hit && use === '我的气泡') hit = nqcMockFind('气泡底');
+    if (!hit && use === '气泡底') hit = nqcMockFind('聊天区');
     if (!hit) {
-        nqcMockTip('这块没找到对应颜色：' + use);
+        // 兜底：这块没有登记过的颜色，就打开它所在模块最主力的那个颜色
+        var mn = nqcMockModuleOf(el);
+        var mm = (st.mods || []).filter(function (x) { return x.name === mn; })[0];
+        if (mm) {
+            var top = null;
+            Object.keys(mm.items).forEach(function (k) {
+                var it = mm.items[k];
+                if (!top || it.count > top.count) top = it;
+            });
+            if (top) hit = { mod: mm.name, it: top, fallback: true };
+        }
+    }
+    if (!hit) {
+        nqcMockTip('这块没有可改的颜色');
         return;
     }
     st.filter = '';
@@ -7605,7 +7667,8 @@ function nqcMockOpen(use, el) {
         } else {
             target.click();
         }
-        nqcMockTip(use + ' 用的是这个色');
+        if (hit.fallback) nqcMockTip(use + ' 没有单独颜色，先给 ' + hit.mod + ' 的主力色');
+        else nqcMockTip(use + ' · ' + hit.it.text);
     } else {
         nqcMockTip('已打开 ' + hit.mod + ' 模块');
     }
