@@ -6419,3 +6419,11 @@
 #nqc-id-dlg .nqc-idlg-btn.primary { background: #111114; color: #ffffff; }
 #nqc-id-dlg[data-night="1"] .nqc-idlg-btn.primary { background: #f2f2f7; color: #111114; }
 #nqc-id-dlg .nqc-idlg-btn:active { transform: scale(.97); }
+/* v1.24.8 · 相遇日历：月份挪到右侧，其余不动 */
+#nqc-panel .nqc-cal-hd {
+    justify-content: flex-end !important;
+    padding: 0 2px 2px !important;
+}
+#nqc-panel .nqc-cal-t {
+    text-align: right !important;
+}
