@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.24.13';
+const MODULE_VERSION = '1.25.0';
 // 这一份实例的身份证：热更换代后旧实例的 destroy 可能晚到，
 // 只认自己建的节点，才不会把新实例刚挂上的面板一起清掉（清掉就再也拉不出侧边栏）
 const NQC_OWNER = 'o' + Math.random().toString(36).slice(2, 9);
@@ -510,7 +510,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.24.13';
+    var MODULE_VERSION = '1.25.0';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -6787,15 +6787,700 @@ function nqrDestroy() {
     nqcHotTipEl = null;
 }
 
+// ============================================================
+// 第 5 页 · 美化改色
+// 读取当前美化：十个标准主题色 + custom_css 里的全部颜色锚点
+// 按模块分组列出，点色块改色，改动只作用于所选范围并实时注入
+// ============================================================
+let nqcColorView = null;
+let nqcColorListEl = null;
+let nqcColorNameEl = null;
+let nqcColorSubEl = null;
+let nqcColorFilterEl = null;
+let nqcColorTipEl = null;
+let nqcColorEditEl = null;
+
+const NQC_COLOR_STD = [
+    { k: 'main_text_color', name: '正文文字', v: '--SmartThemeBodyColor' },
+    { k: 'italics_text_color', name: '斜体文字', v: '--SmartThemeEmColor' },
+    { k: 'underline_text_color', name: '下划线', v: '--SmartThemeUnderlineColor' },
+    { k: 'quote_text_color', name: '引用文字', v: '--SmartThemeQuoteColor' },
+    { k: 'blur_tint_color', name: '面板底色', v: '--SmartThemeBlurTintColor' },
+    { k: 'chat_tint_color', name: '聊天底色', v: '--SmartThemeChatTintColor' },
+    { k: 'user_mes_blur_tint_color', name: '我的气泡', v: '--SmartThemeUserMesBlurTintColor' },
+    { k: 'bot_mes_blur_tint_color', name: '对方气泡', v: '--SmartThemeBotMesBlurTintColor' },
+    { k: 'shadow_color', name: '阴影色', v: '--SmartThemeShadowColor' },
+    { k: 'border_color', name: '描边色', v: '--SmartThemeBorderColor' },
+];
+
+const NQC_COLOR_MODS = [
+    ['开屏', /#loader|splash|#load-spinner/i],
+    ['顶栏', /#top-bar|#top-settings|top-settings-holder|#user-settings|#logo|#nav-toggle|#nav-|#online_status/i],
+    ['聊天楼层', /#chat\b|\.mes\b|\.mes_\b|mesavatar|mesid|mes_block|mes_text|mes_buttons|#chat_form|#message/i],
+    ['输入条', /#send_form|#send_holder|#form_sheld|#qr--|#send_textarea|#leftsendform|#rightsendform|#nonqrformitems|#send_but|#options_button|#option_|#extensionsmenu|#extensions_settings|#char-management/i],
+    ['角色卡', /avatar|character|\.card\b|#rm_|#right-nav-panel|#persona/i],
+    ['侧栏抽屉', /#left-nav-panel|drawer|#worldinfo|#world_|#bg_menu|#sys-|#logs|#bookmark/i],
+    ['菜单弹窗', /dialog|popup|toastr|#toast-container|#ctx-|select2|#character_popup|options-content|menu_button/i],
+    ['欢迎页', /welcomepanel|recentchat|\.rcg-|#welcome/i],
+    ['滑条控件', /input\[type="range"\]|\.neo-range|input\[type="number"\]|::-webkit-slider|::-moz-range/i],
+    ['滚动条', /scrollbar/i],
+    ['全局底色', /(^|,)\s*(html|body|:root|\*|html\s+body)\s*$/i],
+];
+
+let nqcColorState = {
+    loaded: false,
+    theme: '',
+    css: '',
+    tokens: [],
+    mods: [],
+    open: { '主题色': true },
+    expand: Object.create(null),
+    filter: '',
+    undo: [],
+    edit: null,
+    editNext: '',
+    pendingText: '',
+    previewTimer: 0,
+    snapTokens: null,
+    snapCss: '',
+    snapStd: '',
+};
+
+function nqcColorPU() {
+    try {
+        const ctx = nqcGetContext();
+        if (!ctx) return null;
+        return ctx.powerUserSettings || ctx.power_user || null;
+    } catch (e) {
+        return null;
+    }
+}
+
+function nqcColorNum(v, base) {
+    const s = String(v || '').trim();
+    if (!s) return base;
+    if (s.charAt(s.length - 1) === '%') return parseFloat(s) / 100 * base;
+    const n = parseFloat(s);
+    return isNaN(n) ? base : n;
+}
+
+function nqcColorParse(str) {
+    const s = String(str || '').trim().toLowerCase();
+    let m;
+    if ((m = /^#([0-9a-f]{3,8})$/.exec(s))) {
+        const h = m[1];
+        if (h.length === 3 || h.length === 4) {
+            return {
+                r: parseInt(h.charAt(0) + h.charAt(0), 16),
+                g: parseInt(h.charAt(1) + h.charAt(1), 16),
+                b: parseInt(h.charAt(2) + h.charAt(2), 16),
+                a: h.length === 4 ? parseInt(h.charAt(3) + h.charAt(3), 16) / 255 : 1,
+            };
+        }
+        if (h.length === 6 || h.length === 8) {
+            return {
+                r: parseInt(h.slice(0, 2), 16),
+                g: parseInt(h.slice(2, 4), 16),
+                b: parseInt(h.slice(4, 6), 16),
+                a: h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1,
+            };
+        }
+        return null;
+    }
+    if ((m = /^rgba?\(([^)]*)\)$/.exec(s))) {
+        const p = m[1].split(/[,\/\s]+/).filter(function (x) { return x !== ''; });
+        if (p.length < 3) return null;
+        return {
+            r: Math.round(nqcColorNum(p[0], 255)),
+            g: Math.round(nqcColorNum(p[1], 255)),
+            b: Math.round(nqcColorNum(p[2], 255)),
+            a: p.length > 3 ? Math.max(0, Math.min(1, nqcColorNum(p[3], 1))) : 1,
+        };
+    }
+    return null;
+}
+
+function nqcColorKey(str) {
+    const c = nqcColorParse(str);
+    if (!c) return String(str || '').trim().toLowerCase();
+    return 'rgba(' + c.r + ',' + c.g + ',' + c.b + ',' + (Math.round(c.a * 100) / 100) + ')';
+}
+
+function nqcColorHex(c) {
+    const h = function (n) {
+        const v = Math.max(0, Math.min(255, Math.round(n))).toString(16);
+        return v.length < 2 ? '0' + v : v;
+    };
+    return '#' + h(c.r) + h(c.g) + h(c.b);
+}
+
+function nqcColorText(c, forceRgba) {
+    const a = Math.round(c.a * 100) / 100;
+    if (!forceRgba && a >= 1) return nqcColorHex(c);
+    if (a >= 1) return 'rgba(' + c.r + ', ' + c.g + ', ' + c.b + ', 1)';
+    return 'rgba(' + c.r + ', ' + c.g + ', ' + c.b + ', ' + a + ')';
+}
+
+function nqcClrRgba(c) {
+    return 'rgba(' + c.r + ',' + c.g + ',' + c.b + ',' + (Math.round(c.a * 100) / 100) + ')';
+}
+
+function nqcColorBucket(sel) {
+    const s = String(sel || '');
+    for (let i = 0; i < NQC_COLOR_MODS.length; i++) {
+        if (NQC_COLOR_MODS[i][1].test(s)) return NQC_COLOR_MODS[i][0];
+    }
+    return '其他';
+}
+
+// 扫描一段 CSS：返回每个颜色字面量的位置、所属规则块与模块
+function nqcColorTokens(css) {
+    const res = [];
+    if (!css) return res;
+    const blocks = [];
+    const stack = [];
+    let selStart = 0;
+    for (let i = 0; i < css.length; i++) {
+        const ch = css.charAt(i);
+        if (ch === '{') {
+            const raw = css.slice(selStart, i).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ').trim();
+            const blk = { s: i + 1, e: css.length, sel: raw.slice(-220) };
+            blocks.push(blk);
+            stack.push(blk);
+        } else if (ch === '}') {
+            const b = stack.pop();
+            if (b) b.e = i;
+            selStart = i + 1;
+        } else if (ch === ';' && !stack.length) {
+            selStart = i + 1;
+        }
+    }
+    const re = /#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)|hsla?\([^)]*\)/g;
+    let m;
+    while ((m = re.exec(css))) {
+        const s = m.index;
+        const e = s + m[0].length;
+        let hit = null;
+        for (let k = blocks.length - 1; k >= 0; k--) {
+            if (blocks[k].s <= s && blocks[k].e >= e) { hit = blocks[k]; break; }
+        }
+        res.push({ s: s, e: e, raw: m[0], key: nqcColorKey(m[0]), mod: nqcColorBucket(hit ? hit.sel : '') });
+    }
+    return res;
+}
+
+// 把 tokens 归成「模块 → 颜色」两层
+function nqcColorGroup(tokens) {
+    const map = Object.create(null);
+    const order = [];
+    tokens.forEach(function (t) {
+        let g = map[t.mod];
+        if (!g) {
+            g = map[t.mod] = { name: t.mod, items: Object.create(null), count: 0 };
+            order.push(t.mod);
+        }
+        g.count++;
+        let it = g.items[t.key];
+        if (!it) it = g.items[t.key] = { key: t.key, text: '', count: 0 };
+        it.count++;
+        if (!it.text) {
+            const c = nqcColorParse(t.key);
+            it.text = c ? nqcColorText(c) : t.key;
+        }
+    });
+    const fixed = NQC_COLOR_MODS.map(function (x) { return x[0]; }).concat(['其他']);
+    order.sort(function (a, b) { return fixed.indexOf(a) - fixed.indexOf(b); });
+    return order.map(function (n) { return map[n]; });
+}
+
+// 只在指定范围内把某个颜色换成新值；mod 为空表示整个主题
+function nqcColorReplace(src, targetKey, text, mod, tokens) {
+    const list = (tokens || nqcColorTokens(src)).filter(function (t) {
+        return t.key === targetKey && (!mod || t.mod === mod);
+    });
+    let out = src;
+    for (let i = list.length - 1; i >= 0; i--) {
+        out = out.slice(0, list[i].s) + text + out.slice(list[i].e);
+    }
+    return { css: out, n: list.length };
+}
+
+function nqcColorReadCss() {
+    const pu = nqcColorPU();
+    if (pu && typeof pu.custom_css === 'string' && pu.custom_css) return pu.custom_css;
+    const el = document.getElementById('custom-style');
+    return el ? (el.textContent || '') : '';
+}
+
+function nqcColorReadStd(key) {
+    const pu = nqcColorPU();
+    if (pu && pu[key]) return String(pu[key]);
+    const def = NQC_COLOR_STD.filter(function (x) { return x.k === key; })[0];
+    if (def) {
+        try {
+            const v = getComputedStyle(document.documentElement).getPropertyValue(def.v).trim();
+            if (v) return v;
+        } catch (e) { /* 读不到就用兜底 */ }
+    }
+    return 'rgba(0, 0, 0, 1)';
+}
+
+function nqcColorInject(css) {
+    let el = document.getElementById('custom-style');
+    if (!el) {
+        el = document.createElement('style');
+        el.id = 'custom-style';
+        document.head.appendChild(el);
+    }
+    el.textContent = css;
+}
+
+function nqcColorSave() {
+    try {
+        const ctx = nqcGetContext();
+        if (ctx && typeof ctx.saveSettingsDebounced === 'function') ctx.saveSettingsDebounced();
+    } catch (e) { /* 忽略 */ }
+}
+
+function nqcColorSetVar(key, text) {
+    const def = NQC_COLOR_STD.filter(function (x) { return x.k === key; })[0];
+    if (!def) return;
+    const root = document.documentElement;
+    try {
+        root.style.setProperty(def.v, text);
+        if (key === 'main_text_color') {
+            const c = nqcColorParse(text);
+            if (c) {
+                root.style.setProperty('--SmartThemeCheckboxBgColorR', String(c.r));
+                root.style.setProperty('--SmartThemeCheckboxBgColorG', String(c.g));
+                root.style.setProperty('--SmartThemeCheckboxBgColorB', String(c.b));
+                root.style.setProperty('--SmartThemeCheckboxBgColorA', String(Math.round(c.a * 100) / 100));
+            }
+        }
+        if (key === 'blur_tint_color') {
+            const meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', text);
+        }
+    } catch (e) { /* 忽略 */ }
+}
+
+function nqcColorTip(msg) {
+    if (!nqcColorTipEl) return;
+    nqcColorTipEl.textContent = msg;
+}
+
+function nqcColorCv(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = text;
+    return el;
+}
+
+function nqcColorChip(kind, key, text, count, label) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'nqc-cl-chip';
+    chip.setAttribute('data-kind', kind);
+    chip.setAttribute('data-key', key);
+    chip.title = label || text;
+    const sw = document.createElement('span');
+    sw.className = 'nqc-cl-sw';
+    const c = nqcColorParse(text);
+    sw.style.background = c ? nqcClrRgba(c) : text;
+    chip.appendChild(sw);
+    chip.appendChild(nqcColorCv('span', 'nqc-cl-tx', label || text));
+    if (count > 1) chip.appendChild(nqcColorCv('span', 'nqc-cl-n', String(count)));
+    chip.addEventListener('click', function (e) {
+        e.stopPropagation();
+        nqcColorOpenEditor({
+            kind: kind,
+            key: key,
+            mod: kind === 'css' ? label2mod(chip) : '',
+            label: label || text,
+            value: text,
+        });
+    });
+    return chip;
+}
+
+function label2mod(chip) {
+    const sec = chip.closest ? chip.closest('.nqc-cl-mod') : null;
+    return sec ? (sec.getAttribute('data-mod') || '') : '';
+}
+
+function nqcColorSection(modName, cnt, open, body) {
+    const sec = document.createElement('div');
+    sec.className = 'nqc-cl-mod' + (open ? ' open' : '');
+    sec.setAttribute('data-mod', modName);
+    const hd = document.createElement('button');
+    hd.type = 'button';
+    hd.className = 'nqc-cl-hd';
+    hd.appendChild(nqcColorCv('span', 'nqc-cl-nm', modName));
+    hd.appendChild(nqcColorCv('span', 'nqc-cl-cnt', String(cnt)));
+    const ar = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    ar.setAttribute('viewBox', '0 0 24 24');
+    ar.setAttribute('fill', 'none');
+    ar.setAttribute('stroke', 'currentColor');
+    ar.setAttribute('stroke-width', '1.9');
+    ar.setAttribute('stroke-linecap', 'round');
+    ar.setAttribute('class', 'nqc-cl-ar');
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p.setAttribute('d', 'M9 6l6 6-6 6');
+    ar.appendChild(p);
+    hd.appendChild(ar);
+    hd.addEventListener('click', function () {
+        nqcColorState.open[modName] = !sec.classList.contains('open');
+        sec.classList.toggle('open');
+    });
+    sec.appendChild(hd);
+    const wrap = document.createElement('div');
+    wrap.className = 'nqc-cl-body';
+    wrap.appendChild(body);
+    sec.appendChild(wrap);
+    return sec;
+}
+
+function nqcColorRender() {
+    if (!nqcColorListEl) return;
+    const st = nqcColorState;
+    const keepTop = nqcColorListEl.scrollTop;
+    const frag = document.createDocumentFragment();
+    const f = (st.filter || '').trim().toLowerCase();
+
+    // 主题色：酒馆自己的十个颜色锚点
+    const stdBody = document.createElement('div');
+    stdBody.className = 'nqc-cl-chips';
+    NQC_COLOR_STD.forEach(function (def) {
+        const val = nqcColorReadStd(def.k);
+        if (f && def.name.toLowerCase().indexOf(f) < 0 && val.toLowerCase().indexOf(f) < 0) return;
+        stdBody.appendChild(nqcColorChip('std', def.k, val, 0, def.name));
+    });
+    if (stdBody.childNodes.length) frag.appendChild(nqcColorSection('主题色', stdBody.childNodes.length, st.open['主题色'] !== false, stdBody));
+
+    // 美化模块：custom_css 里解析出的色板
+    st.mods.forEach(function (mod) {
+        let keys = Object.keys(mod.items);
+        if (f) {
+            keys = keys.filter(function (k) {
+                return k.indexOf(f) >= 0 || mod.name.toLowerCase().indexOf(f) >= 0;
+            });
+        }
+        if (!keys.length) return;
+        keys.sort(function (a, b) { return mod.items[b].count - mod.items[a].count; });
+        const showAll = !!st.expand[mod.name] || !!f;
+        const cap = showAll ? keys.length : 24;
+        const body = document.createElement('div');
+        body.className = 'nqc-cl-chips';
+        keys.slice(0, cap).forEach(function (k) {
+            const it = mod.items[k];
+            body.appendChild(nqcColorChip('css', k, it.text, it.count, it.text));
+        });
+        if (keys.length > cap) {
+            const more = document.createElement('button');
+            more.type = 'button';
+            more.className = 'nqc-cl-more';
+            more.textContent = '还有 ' + (keys.length - cap) + ' 个';
+            more.addEventListener('click', function (e) {
+                e.stopPropagation();
+                st.expand[mod.name] = true;
+                nqcColorRender();
+            });
+            body.appendChild(more);
+        }
+        frag.appendChild(nqcColorSection(mod.name, keys.length, !!st.open[mod.name] || !!f, body));
+    });
+
+    nqcColorListEl.innerHTML = '';
+    nqcColorListEl.appendChild(frag);
+    nqcColorListEl.scrollTop = keepTop;
+}
+
+function nqcColorRenderView(force) {
+    const st = nqcColorState;
+    if (!force && st.loaded && st.css) return;
+    const pu = nqcColorPU();
+    const sel = document.getElementById('themes');
+    st.theme = (pu && pu.theme) || (sel ? sel.value : '') || '当前美化';
+    st.css = nqcColorReadCss();
+    st.tokens = nqcColorTokens(st.css);
+    st.mods = nqcColorGroup(st.tokens);
+    st.loaded = true;
+    if (nqcColorNameEl) nqcColorNameEl.textContent = st.theme;
+    if (nqcColorSubEl) {
+        nqcColorSubEl.textContent = st.tokens.length
+            ? st.tokens.length + ' 个颜色锚点 · ' + st.mods.length + ' 个模块 · 点色块改色'
+            : '当前美化没有读到自定义颜色';
+    }
+    nqcColorTip('改完即生效');
+    nqcColorRender();
+}
+
+function nqcColorOpenEditor(cfg) {
+    if (!nqcColorEditEl) return;
+    const st = nqcColorState;
+    const c = nqcColorParse(cfg.value) || { r: 0, g: 0, b: 0, a: 1 };
+    st.edit = cfg;
+    st.editNext = '';
+    st.snapCss = st.css;
+    st.snapStd = cfg.value;
+    st.snapTokens = nqcColorTokens(st.snapCss);
+    st.pendingText = cfg.value;
+    cfg.scope = 'mod';
+    const t = nqcColorEditEl.querySelector('#nqc-cedit-t');
+    const ci = nqcColorEditEl.querySelector('#nqc-cedit-c');
+    const ai = nqcColorEditEl.querySelector('#nqc-cedit-a');
+    const scopeEl = nqcColorEditEl.querySelector('#nqc-cedit-scope');
+    if (t) t.textContent = cfg.label || '改色';
+    if (ci) ci.value = nqcColorHex(c);
+    if (ai) ai.value = String(Math.round(c.a * 100));
+    if (scopeEl) {
+        scopeEl.style.display = cfg.kind === 'std' ? 'none' : '';
+        Array.prototype.forEach.call(scopeEl.querySelectorAll('button'), function (b) {
+            b.classList.toggle('on', b.getAttribute('data-scope') === 'mod');
+        });
+    }
+    nqcColorEditorPreview();
+    nqcColorEditEl.classList.add('show');
+}
+
+function nqcColorEditorPreview() {
+    const st = nqcColorState;
+    const ed = st.edit;
+    if (!ed || !nqcColorEditEl) return;
+    const ci = nqcColorEditEl.querySelector('#nqc-cedit-c');
+    const ai = nqcColorEditEl.querySelector('#nqc-cedit-a');
+    const base = nqcColorParse(ci ? ci.value : '#000000') || { r: 0, g: 0, b: 0, a: 1 };
+    base.a = ai ? Number(ai.value) / 100 : 1;
+    const text = nqcColorText(base, ed.kind === 'std');
+    const dot = nqcColorEditEl.querySelector('#nqc-cedit-dot');
+    const val = nqcColorEditEl.querySelector('#nqc-cedit-val');
+    const ap = nqcColorEditEl.querySelector('#nqc-cedit-ap');
+    if (dot) dot.style.background = nqcClrRgba(base);
+    if (val) val.textContent = text;
+    if (ap) ap.textContent = Math.round(base.a * 100) + '%';
+    st.pendingText = text;
+    if (ed.kind === 'std') {
+        nqcColorSetVar(ed.key, text);
+        st.editNext = text;
+        return;
+    }
+    // 拖动时合并成每 70ms 一次，避免 600KB 的 CSS 被连续重写
+    if (st.previewTimer) return;
+    st.previewTimer = setTimeout(function () {
+        st.previewTimer = 0;
+        nqcColorPreviewFlush();
+    }, 70);
+}
+
+function nqcColorPreviewFlush() {
+    const st = nqcColorState;
+    const ed = st.edit;
+    if (!ed || ed.kind !== 'css') return;
+    if (st.previewTimer) {
+        clearTimeout(st.previewTimer);
+        st.previewTimer = 0;
+    }
+    const scopeMod = ed.scope === 'all' ? '' : ed.mod;
+    const r = nqcColorReplace(st.snapCss, ed.key, st.pendingText, scopeMod, st.snapTokens);
+    st.editNext = r.css;
+    nqcColorInject(r.css);
+}
+
+function nqcColorCloseEditor(restore) {
+    const st = nqcColorState;
+    const ed = st.edit;
+    if (st.previewTimer) {
+        clearTimeout(st.previewTimer);
+        st.previewTimer = 0;
+    }
+    if (restore && ed) {
+        if (ed.kind === 'std') nqcColorSetVar(ed.key, st.snapStd);
+        else nqcColorInject(st.snapCss);
+    }
+    st.edit = null;
+    st.editNext = '';
+    st.pendingText = '';
+    if (nqcColorEditEl) nqcColorEditEl.classList.remove('show');
+}
+
+function nqcColorCommit(css) {
+    const st = nqcColorState;
+    st.css = css;
+    const pu = nqcColorPU();
+    if (pu) pu.custom_css = css;
+    nqcColorInject(css);
+    const ta = document.getElementById('customCSS');
+    if (ta) ta.value = css;
+    nqcColorSave();
+    st.tokens = nqcColorTokens(css);
+    st.mods = nqcColorGroup(st.tokens);
+    if (nqcColorSubEl) {
+        nqcColorSubEl.textContent = st.tokens.length + ' 个颜色锚点 · ' + st.mods.length + ' 个模块 · 点色块改色';
+    }
+    nqcColorRender();
+}
+
+function nqcColorEditorApply() {
+    const st = nqcColorState;
+    const ed = st.edit;
+    if (!ed) return;
+    if (ed.kind === 'std') {
+        const text = st.editNext || st.snapStd;
+        const pu = nqcColorPU();
+        if (pu) pu[ed.key] = text;
+        nqcColorSetVar(ed.key, text);
+        nqcColorSave();
+        nqcColorCloseEditor(false);
+        nqcColorRender();
+        nqcColorTip('已改「' + ed.label + '」');
+        return;
+    }
+    const next = st.editNext || st.css;
+    nqcColorPreviewFlush();
+    const finalCss = st.editNext || next;
+    nqcColorCloseEditor(false);
+    if (finalCss === st.css) return;
+    st.undo.push(st.css);
+    if (st.undo.length > 20) st.undo.shift();
+    nqcColorCommit(finalCss);
+    nqcColorTip('已生效 · 要固化请点「存回主题」');
+}
+
+function nqcColorUndo() {
+    const st = nqcColorState;
+    if (!st.undo.length) { nqcColorTip('没有可撤销的改动'); return; }
+    const prev = st.undo.pop();
+    nqcColorCommit(prev);
+    nqcColorTip('已撤销上一步');
+}
+
+function nqcColorSaveTheme() {
+    const pu = nqcColorPU();
+    if (!pu) { nqcColorTip('没读到主题数据'); return; }
+    const sel = document.getElementById('themes');
+    const name = pu.theme || (sel ? sel.value : '');
+    if (!name) { nqcColorTip('先选一个主题再存回'); return; }
+    const body = {
+        name: name,
+        blur_strength: pu.blur_strength,
+        main_text_color: pu.main_text_color,
+        italics_text_color: pu.italics_text_color,
+        underline_text_color: pu.underline_text_color,
+        quote_text_color: pu.quote_text_color,
+        blur_tint_color: pu.blur_tint_color,
+        chat_tint_color: pu.chat_tint_color,
+        user_mes_blur_tint_color: pu.user_mes_blur_tint_color,
+        bot_mes_blur_tint_color: pu.bot_mes_blur_tint_color,
+        shadow_color: pu.shadow_color,
+        shadow_width: pu.shadow_width,
+        border_color: pu.border_color,
+        font_scale: pu.font_scale,
+        fast_ui_mode: pu.fast_ui_mode,
+        waifuMode: pu.waifuMode,
+        avatar_style: pu.avatar_style,
+        chat_display: pu.chat_display,
+        toastr_position: pu.toastr_position,
+        noShadows: pu.noShadows,
+        chat_width: pu.chat_width,
+        timer_enabled: pu.timer_enabled,
+        timestamps_enabled: pu.timestamps_enabled,
+        timestamp_model_icon: pu.timestamp_model_icon,
+        mesIDDisplay_enabled: pu.mesIDDisplay_enabled,
+        hideChatAvatars_enabled: pu.hideChatAvatars_enabled,
+        message_token_count_enabled: pu.message_token_count_enabled,
+        expand_message_actions: pu.expand_message_actions,
+        enableZenSliders: pu.enableZenSliders,
+        enableLabMode: pu.enableLabMode,
+        hotswap_enabled: pu.hotswap_enabled,
+        custom_css: pu.custom_css,
+        bogus_folders: pu.bogus_folders,
+        zoomed_avatar_magnification: pu.zoomed_avatar_magnification,
+        reduced_motion: pu.reduced_motion,
+        compact_input_area: pu.compact_input_area,
+        show_swipe_num_all_messages: pu.show_swipe_num_all_messages,
+        click_to_edit: pu.click_to_edit,
+        media_display: pu.media_display,
+    };
+    let headers = { 'Content-Type': 'application/json' };
+    try {
+        const ctx = nqcGetContext();
+        if (ctx && typeof ctx.getRequestHeaders === 'function') headers = ctx.getRequestHeaders();
+    } catch (e) { /* 用兜底头 */ }
+    nqcColorTip('正在存回…');
+    fetch('/api/themes/save', { method: 'POST', headers: headers, body: JSON.stringify(body) })
+        .then(function (r) { if (!r.ok) throw new Error('save failed'); nqcColorTip('已存回「' + name + '」'); })
+        .catch(function () { nqcColorTip('存回失败，确认酒馆服务在跑'); });
+}
+
+function nqcMountColorView() {
+    nqcColorView = panel ? panel.querySelector('#nqc-color') : null;
+    nqcColorListEl = panel ? panel.querySelector('#nqc-cl-list') : null;
+    nqcColorNameEl = panel ? panel.querySelector('#nqc-cl-name') : null;
+    nqcColorSubEl = panel ? panel.querySelector('#nqc-cl-sub') : null;
+    nqcColorFilterEl = panel ? panel.querySelector('#nqc-cl-filter') : null;
+    nqcColorTipEl = panel ? panel.querySelector('#nqc-cl-tip') : null;
+    nqcColorEditEl = panel ? panel.querySelector('#nqc-cedit') : null;
+    if (!nqcColorView) return;
+    if (nqcColorView.getAttribute('data-nqc-cv') === '1') {
+        if (nqcColorState.loaded) nqcColorRender();
+        return;
+    }
+    nqcColorView.setAttribute('data-nqc-cv', '1');
+
+    const rf = nqcColorView.querySelector('#nqc-cl-refresh');
+    if (rf) rf.addEventListener('click', function () { nqcColorRenderView(true); nqcColorTip('已重新读取'); });
+    const undo = nqcColorView.querySelector('#nqc-cl-undo');
+    if (undo) undo.addEventListener('click', nqcColorUndo);
+    const save = nqcColorView.querySelector('#nqc-cl-save');
+    if (save) save.addEventListener('click', nqcColorSaveTheme);
+    if (nqcColorFilterEl) {
+        nqcColorFilterEl.addEventListener('input', function () {
+            nqcColorState.filter = nqcColorFilterEl.value || '';
+            nqcColorRender();
+        });
+    }
+
+    const ed = nqcColorEditEl;
+    if (!ed) return;
+    const ci = ed.querySelector('#nqc-cedit-c');
+    const ai = ed.querySelector('#nqc-cedit-a');
+    if (ci) ci.addEventListener('input', nqcColorEditorPreview);
+    if (ai) ai.addEventListener('input', nqcColorEditorPreview);
+    const scopeEl = ed.querySelector('#nqc-cedit-scope');
+    if (scopeEl) {
+        Array.prototype.forEach.call(scopeEl.querySelectorAll('button'), function (b) {
+            b.addEventListener('click', function () {
+                if (!nqcColorState.edit) return;
+                nqcColorState.edit.scope = b.getAttribute('data-scope') === 'all' ? 'all' : 'mod';
+                Array.prototype.forEach.call(scopeEl.querySelectorAll('button'), function (x) {
+                    x.classList.toggle('on', x === b);
+                });
+                nqcColorEditorPreview();
+            });
+        });
+    }
+    const x = ed.querySelector('#nqc-cedit-x');
+    if (x) x.addEventListener('click', function () { nqcColorCloseEditor(true); });
+    const mask = ed.querySelector('#nqc-cedit-mask');
+    if (mask) mask.addEventListener('click', function () { nqcColorCloseEditor(true); });
+    const cancel = ed.querySelector('#nqc-cedit-cancel');
+    if (cancel) cancel.addEventListener('click', function () { nqcColorCloseEditor(true); });
+    const ok = ed.querySelector('#nqc-cedit-ok');
+    if (ok) ok.addEventListener('click', nqcColorEditorApply);
+}
+
 function nqcSyncThemeMode() {
     const onTheme = activePage === 3;
     const onHot = activePage === 4;
+    const onColor = activePage === 5;
     if (panel) {
         panel.classList.toggle('theme-mode', onTheme);
         panel.classList.toggle('hot-mode', onHot);
+        panel.classList.toggle('color-mode', onColor);
     }
     if (nqcThemeView) nqcThemeView.classList.toggle('show', onTheme);
     if (nqcHotView) nqcHotView.classList.toggle('show', onHot);
+    if (nqcColorView) nqcColorView.classList.toggle('show', onColor);
     updateTabs();
 }
 
@@ -7171,6 +7856,7 @@ function buildPanel() {
         '<button type="button" class="nqc-tab" data-pg="2" title="指令第二页">More</button>' +
         '<button type="button" class="nqc-tab" data-pg="3" title="主题绑定">Theme</button>' +
         '<button type="button" class="nqc-tab" data-pg="4" title="热更新">Update</button>' +
+        '<button type="button" class="nqc-tab" data-pg="5" title="美化改色">Color</button>' +
         '</div>' +
         '<div class="nqc-sec" id="nqc-sec">COMMANDS · I</div>' +
         '<div class="nqc-add-row" id="nqc-add-row">' +
@@ -7214,6 +7900,50 @@ function buildPanel() {
         '<div class="nqc-hot-foot">' +
         '<span class="nqc-hot-tip" id="nqc-hot-tip">点一行即更新，当前对话不受影响</span>' +
         '<button type="button" class="nqc-hot-all" id="nqc-hot-all">全部样式</button>' +
+        '</div>' +
+        '</div>' +
+        '<div class="nqc-color" id="nqc-color">' +
+        '<div class="nqc-cl-hero">' +
+        '<div class="nqc-cl-hero-txt">' +
+        '<span class="nqc-cl-hero-nm" id="nqc-cl-name">读取中…</span>' +
+        '<span class="nqc-cl-hero-sub" id="nqc-cl-sub">点任意色块即可改色</span>' +
+        '</div>' +
+        '<button type="button" class="nqc-cl-rf" id="nqc-cl-refresh" title="重新读取当前美化">' + NQC_SVG_REFRESH + '</button>' +
+        '</div>' +
+        '<div class="nqc-cl-search">' + NQC_SVG_SEARCH +
+        '<input type="text" id="nqc-cl-filter" placeholder="搜索颜色或模块" autocomplete="off"></div>' +
+        '<div class="nqc-cl-list" id="nqc-cl-list"></div>' +
+        '<div class="nqc-cl-foot">' +
+        '<button type="button" class="nqc-cl-btn" id="nqc-cl-undo">撤销</button>' +
+        '<button type="button" class="nqc-cl-btn" id="nqc-cl-save">存回主题</button>' +
+        '<span class="nqc-cl-tip" id="nqc-cl-tip">改完即生效</span>' +
+        '</div>' +
+        '<div class="nqc-cedit" id="nqc-cedit">' +
+        '<div class="nqc-cedit-mask" id="nqc-cedit-mask"></div>' +
+        '<div class="nqc-cedit-card">' +
+        '<div class="nqc-cedit-hd">' +
+        '<span class="nqc-cedit-t" id="nqc-cedit-t">改色</span>' +
+        '<button type="button" class="nqc-cedit-x" id="nqc-cedit-x" aria-label="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6.6 6.6 17.4 17.4M17.4 6.6 6.6 17.4"/></svg></button>' +
+        '</div>' +
+        '<div class="nqc-cedit-prev">' +
+        '<span class="nqc-cedit-dot" id="nqc-cedit-dot"></span>' +
+        '<span class="nqc-cedit-val" id="nqc-cedit-val">#FFFFFF</span>' +
+        '</div>' +
+        '<input type="color" class="nqc-cedit-c" id="nqc-cedit-c" aria-label="选择颜色">' +
+        '<div class="nqc-cedit-row">' +
+        '<span class="nqc-cedit-lb">透明度</span>' +
+        '<input type="range" class="nqc-cedit-a" id="nqc-cedit-a" min="0" max="100" step="1" value="100">' +
+        '<span class="nqc-cedit-ap" id="nqc-cedit-ap">100%</span>' +
+        '</div>' +
+        '<div class="nqc-cedit-scope" id="nqc-cedit-scope">' +
+        '<button type="button" data-scope="mod" class="on">仅本模块</button>' +
+        '<button type="button" data-scope="all">整个主题</button>' +
+        '</div>' +
+        '<div class="nqc-cedit-acts">' +
+        '<button type="button" class="nqc-cedit-btn ghost" id="nqc-cedit-cancel">取消</button>' +
+        '<button type="button" class="nqc-cedit-btn primary" id="nqc-cedit-ok">应用</button>' +
+        '</div>' +
+        '</div>' +
         '</div>' +
         '</div>' +
         '<div class="nqc-add-bar" id="nqc-add-bar">' +
@@ -7355,6 +8085,8 @@ function buildPanel() {
     nqcMountThemeView();
     // 热更页（v1.9.0）：原「无刷新热更新」插件并入，同样只绑一次
     nqcMountHotView();
+    // 美化改色页（v1.25.0）：读取当前美化的色板并就地改色
+    nqcMountColorView();
     nqcSyncThemeMode();
 
     // 遮罩点击关闭（桌面端兜底）
@@ -7413,11 +8145,13 @@ function switchPage(pg) {
         var pnlLeave = document.getElementById('nqc-panel');
         if (pnlLeave) pnlLeave.classList.remove('nqc-flow');
     }
+    if (pg !== 5) { try { nqcColorCloseEditor(true); } catch (e) { /* 忽略 */ } } // 离开改色页先还原未应用的预览
     nqcCloseThemePicker(); // 离开主题页时收起可能存在的选择弹窗
     try { nqcSyncCommandChrome(); } catch (e) { /* 忽略 */ } // 分节标题与新增行只属于指令页
     nqcSyncThemeMode();    // 只切显隐/选中态，不重建面板
     if (pg === 3) nqcRenderThemeView(); // 主题页：只重渲染角色主题列表
     else if (pg === 4) nqcRenderHotView(); // 热更页：首次进入才读扩展列表
+    else if (pg === 5) nqcColorRenderView(); // 改色页：首次进入才读当前美化
     else renderList(); // 指令页：只重渲染列表（DocumentFragment）
 }
 
@@ -7425,10 +8159,10 @@ function updateTabs() {
     tabBtns.forEach((btn) => {
         btn.classList.toggle('active', (Number(btn.dataset.pg) || 1) === activePage);
     });
-    // 页签底下的白色滑块靠这个变量平移（0~3），纯 CSS 过渡，不重建任何节点
+    // 页签底下的白色滑块靠这个变量平移（0~4），纯 CSS 过渡，不重建任何节点
     try {
         const box = document.getElementById('nqc-tabs');
-        if (box) box.style.setProperty('--nqc-tab-i', String(Math.max(0, Math.min(3, (Number(activePage) || 1) - 1))));
+        if (box) box.style.setProperty('--nqc-tab-i', String(Math.max(0, Math.min(4, (Number(activePage) || 1) - 1))));
     } catch (e) { /* 忽略 */ }
     try { nqcSyncCommandChrome(); } catch (e) { /* 忽略 */ }
 }

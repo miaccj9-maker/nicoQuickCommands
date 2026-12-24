@@ -6427,3 +6427,656 @@
 #nqc-panel .nqc-cal-t {
     text-align: right !important;
 }
+
+/* ============================================================
+   v1.25.0 · 第 5 页「美化改色」
+   页签扩到 5 格；页面沿用白卡 + 发丝描边的语言
+   结构：主题头卡 → 搜索 → 模块列表（折叠）→ 底部动作
+   ============================================================ */
+#nqc-panel .nqc-tabs {
+    grid-template-columns: repeat(5, 1fr) !important;
+}
+#nqc-panel .nqc-tabs::before {
+    width: calc((100% - 6px) / 5) !important;
+}
+#nqc-panel .nqc-tab {
+    font-size: 10.5px !important;
+    letter-spacing: 0 !important;
+    padding: 0 !important;
+}
+
+.nqc-color {
+    display: none;
+    flex: 1 1 0;
+    min-height: 0;
+    flex-direction: column;
+    box-sizing: border-box;
+    padding: 2px 12px 10px;
+    position: relative;
+}
+
+.nqc-color.show {
+    display: flex;
+}
+
+#nqc-panel.color-mode .nqc-list,
+#nqc-panel.color-mode .nqc-add-row,
+#nqc-panel.color-mode .nqc-add-btn,
+#nqc-panel.color-mode .nqc-add-bar,
+#nqc-panel.color-mode .nqc-divider,
+#nqc-panel.color-mode .nqc-arc,
+#nqc-panel.color-mode .nqc-sec {
+    display: none !important;
+}
+
+/* ---------- 主题头卡 ---------- */
+.nqc-cl-hero {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    padding: 9px 11px;
+    margin-bottom: 8px;
+    background: #ffffff;
+    border: 1px solid rgba(60, 60, 67, 0.08);
+    border-radius: 14px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+
+.nqc-cl-hero-txt {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.nqc-cl-hero-nm {
+    font-size: 13px;
+    font-weight: 600;
+    color: #111114;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nqc-cl-hero-sub {
+    font-size: 10px;
+    font-weight: 400;
+    color: #9a9aa0;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nqc-cl-rf {
+    flex: 0 0 auto;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid #e9e9ec;
+    border-radius: 50%;
+    background: #fafafa;
+    color: #4a4a4f;
+    cursor: pointer;
+}
+
+.nqc-cl-rf svg {
+    width: 13px;
+    height: 13px;
+}
+
+.nqc-cl-rf:hover {
+    background: #f1f1f4;
+    color: #111114;
+}
+
+/* ---------- 搜索 ---------- */
+.nqc-cl-search {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    height: 32px;
+    padding: 0 10px;
+    margin-bottom: 8px;
+    background: #ffffff;
+    border: 1px solid rgba(60, 60, 67, 0.08);
+    border-radius: 12px;
+}
+
+.nqc-cl-search svg {
+    width: 13px;
+    height: 13px;
+    flex: 0 0 auto;
+    color: #a1a1a6;
+}
+
+.nqc-cl-search input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
+    border: 0;
+    outline: none;
+    background: transparent;
+    font-family: inherit;
+    font-size: 12px;
+    color: #111114;
+    letter-spacing: 0.01em;
+}
+
+.nqc-cl-search input::placeholder {
+    color: #b6b6bc;
+}
+
+/* ---------- 模块列表 ---------- */
+.nqc-cl-list {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-bottom: 2px;
+}
+
+.nqc-cl-list::-webkit-scrollbar {
+    display: none;
+}
+
+.nqc-cl-mod {
+    flex: 0 0 auto;
+    background: #ffffff;
+    border: 1px solid rgba(60, 60, 67, 0.08);
+    border-radius: 14px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+    overflow: hidden;
+}
+
+.nqc-cl-hd {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 10px 12px;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.nqc-cl-nm {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: #111114;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nqc-cl-cnt {
+    flex: 0 0 auto;
+    font-size: 10px;
+    font-weight: 500;
+    color: #a1a1a6;
+    letter-spacing: 0.02em;
+}
+
+.nqc-cl-ar {
+    flex: 0 0 auto;
+    width: 12px;
+    height: 12px;
+    color: #c4c4ca;
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nqc-cl-mod.open .nqc-cl-ar {
+    transform: rotate(90deg);
+}
+
+.nqc-cl-body {
+    display: none;
+}
+
+.nqc-cl-mod.open .nqc-cl-body {
+    display: block;
+}
+
+.nqc-cl-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 0 12px 12px;
+}
+
+.nqc-cl-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 9px 0 7px;
+    border: 0;
+    border-radius: 999px;
+    background: #f5f5f7;
+    color: #3a3a3f;
+    font-family: inherit;
+    font-size: 10.5px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    cursor: pointer;
+    transition: background 0.18s ease, transform 0.18s ease;
+}
+
+.nqc-cl-chip:hover {
+    background: #ececf0;
+}
+
+.nqc-cl-chip:active {
+    transform: scale(0.97);
+}
+
+.nqc-cl-sw {
+    flex: 0 0 auto;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+
+.nqc-cl-tx {
+    white-space: nowrap;
+}
+
+.nqc-cl-n {
+    font-size: 9px;
+    font-weight: 500;
+    color: #a1a1a6;
+}
+
+.nqc-cl-more {
+    height: 26px;
+    padding: 0 10px;
+    border: 1px dashed #d9d9de;
+    border-radius: 999px;
+    background: transparent;
+    color: #8e8e93;
+    font-family: inherit;
+    font-size: 10.5px;
+    cursor: pointer;
+}
+
+/* ---------- 底部动作 ---------- */
+.nqc-cl-foot {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    padding-top: 8px;
+}
+
+.nqc-cl-btn {
+    flex: 0 0 auto;
+    height: 28px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 999px;
+    background: #f1f1f4;
+    color: #3a3a3f;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.nqc-cl-btn:hover {
+    background: #e8e8ec;
+}
+
+.nqc-cl-tip {
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: right;
+    font-size: 9.5px;
+    color: #a1a1a6;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ---------- 改色面板 ---------- */
+.nqc-cedit {
+    display: none;
+    position: absolute;
+    inset: 0;
+    z-index: 6;
+}
+
+.nqc-cedit.show {
+    display: block;
+}
+
+.nqc-cedit-mask {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.26);
+    -webkit-backdrop-filter: blur(2px);
+    backdrop-filter: blur(2px);
+}
+
+.nqc-cedit-card {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    box-sizing: border-box;
+    padding: 14px;
+    background: #ffffff;
+    border-radius: 18px;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.18);
+}
+
+.nqc-cedit-hd {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.nqc-cedit-t {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: #111114;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nqc-cedit-x {
+    flex: 0 0 auto;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 50%;
+    background: #f1f1f4;
+    color: #6b6b70;
+    cursor: pointer;
+}
+
+.nqc-cedit-x svg {
+    width: 11px;
+    height: 11px;
+}
+
+.nqc-cedit-prev {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.nqc-cedit-dot {
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+
+.nqc-cedit-val {
+    font-size: 12px;
+    font-weight: 500;
+    color: #3a3a3f;
+    letter-spacing: 0.02em;
+    font-variant-numeric: tabular-nums;
+}
+
+.nqc-cedit-c {
+    display: block;
+    width: 100%;
+    height: 42px;
+    margin-bottom: 10px;
+    padding: 0;
+    border: 1px solid rgba(60, 60, 67, 0.1);
+    border-radius: 12px;
+    background: transparent;
+    cursor: pointer;
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+.nqc-cedit-c::-webkit-color-swatch-wrapper {
+    padding: 0;
+    border-radius: 12px;
+}
+
+.nqc-cedit-c::-webkit-color-swatch {
+    border: 0;
+    border-radius: 12px;
+}
+
+.nqc-cedit-c::-moz-color-swatch {
+    border: 0;
+    border-radius: 12px;
+}
+
+.nqc-cedit-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.nqc-cedit-lb {
+    flex: 0 0 auto;
+    font-size: 11px;
+    color: #8e8e93;
+}
+
+.nqc-cedit-a {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 18px;
+    accent-color: #111114;
+}
+
+.nqc-cedit-ap {
+    flex: 0 0 auto;
+    width: 40px;
+    text-align: right;
+    font-size: 11px;
+    color: #6b6b70;
+    font-variant-numeric: tabular-nums;
+}
+
+.nqc-cedit-scope {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px;
+    padding: 2px;
+    margin-bottom: 12px;
+    background: #f1f1f4;
+    border-radius: 10px;
+}
+
+.nqc-cedit-scope button {
+    height: 26px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #6b6b70;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.2s ease, color 0.2s ease;
+}
+
+.nqc-cedit-scope button.on {
+    background: #ffffff;
+    color: #111114;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.nqc-cedit-acts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.nqc-cedit-btn {
+    height: 34px;
+    border: 0;
+    border-radius: 999px;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.nqc-cedit-btn.ghost {
+    background: #f1f1f4;
+    color: #3a3a3f;
+}
+
+.nqc-cedit-btn.primary {
+    background: #111114;
+    color: #ffffff;
+}
+
+.nqc-cedit-btn:active {
+    transform: scale(0.98);
+}
+
+/* ---------- 夜间 ---------- */
+#nqc-panel.night .nqc-cl-hero,
+#nqc-panel.night .nqc-cl-search,
+#nqc-panel.night .nqc-cl-mod {
+    background-color: #1c1c1e !important;
+    background-image: none !important;
+    border-color: rgba(255, 255, 255, 0.08) !important;
+    box-shadow: none !important;
+}
+
+#nqc-panel.night .nqc-cl-hero-nm,
+#nqc-panel.night .nqc-cl-nm,
+#nqc-panel.night .nqc-cedit-t {
+    color: #f2f2f7 !important;
+}
+
+#nqc-panel.night .nqc-cl-hero-sub,
+#nqc-panel.night .nqc-cl-cnt,
+#nqc-panel.night .nqc-cl-arr,
+#nqc-panel.night .nqc-cl-tip {
+    color: #8e8e93 !important;
+}
+
+#nqc-panel.night .nqc-cl-rf {
+    background: #242428 !important;
+    border-color: rgba(255, 255, 255, 0.1) !important;
+    color: #d1d1d6 !important;
+}
+
+#nqc-panel.night .nqc-cl-search input {
+    color: #f2f2f7 !important;
+}
+
+#nqc-panel.night .nqc-cl-search input::placeholder {
+    color: #6c6c72 !important;
+}
+
+#nqc-panel.night .nqc-cl-chip {
+    background: #2c2c2e !important;
+    color: #e6e6ec !important;
+}
+
+#nqc-panel.night .nqc-cl-chip:hover {
+    background: #333336 !important;
+}
+
+#nqc-panel.night .nqc-cl-n {
+    color: #8e8e93 !important;
+}
+
+#nqc-panel.night .nqc-cl-more {
+    border-color: rgba(255, 255, 255, 0.14) !important;
+    color: #8e8e93 !important;
+}
+
+#nqc-panel.night .nqc-cl-btn {
+    background: #26262a !important;
+    color: #e6e6ec !important;
+}
+
+#nqc-panel.night .nqc-cl-btn:hover {
+    background: #2f2f33 !important;
+}
+
+#nqc-panel.night .nqc-cedit-card {
+    background: #1c1c1e !important;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6) !important;
+}
+
+#nqc-panel.night .nqc-cedit-x {
+    background: #2c2c2e !important;
+    color: #c7c7cc !important;
+}
+
+#nqc-panel.night .nqc-cedit-val {
+    color: #e6e6ec !important;
+}
+
+#nqc-panel.night .nqc-cedit-scope {
+    background: #26262a !important;
+}
+
+#nqc-panel.night .nqc-cedit-scope button {
+    color: #9a9aa0 !important;
+}
+
+#nqc-panel.night .nqc-cedit-scope button.on {
+    background: #3a3a3c !important;
+    color: #ffffff !important;
+    box-shadow: none !important;
+}
+
+#nqc-panel.night .nqc-cedit-btn.ghost {
+    background: #2c2c2e !important;
+    color: #e6e6ec !important;
+}
+
+#nqc-panel.night .nqc-cedit-btn.primary {
+    background: #f2f2f7 !important;
+    color: #111114 !important;
+}
+
+@media (max-width: 560px) {
+    .nqc-color {
+        padding: 2px 10px 8px;
+    }
+
+    .nqc-cl-chips {
+        padding: 0 10px 10px;
+    }
+}
