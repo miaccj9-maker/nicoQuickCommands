@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.24.8';
+const MODULE_VERSION = '1.24.9';
 // 这一份实例的身份证：热更换代后旧实例的 destroy 可能晚到，
 // 只认自己建的节点，才不会把新实例刚挂上的面板一起清掉（清掉就再也拉不出侧边栏）
 const NQC_OWNER = 'o' + Math.random().toString(36).slice(2, 9);
@@ -510,7 +510,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.24.8';
+    var MODULE_VERSION = '1.24.9';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -7884,9 +7884,12 @@ function openPanel() {
        之后怎么划都唤不出。现在只要 DOM 上没开，就把状态纠正过来照常打开。 */
     if (isOpen && panelVisible()) return;
     if (!panelVisible()) isOpen = false;
+    if (!nqcLivePanel()) { nqcHealPanel(); }
+    nqcLivePanel();
+    if (!panel) return;
     isOpen = true;
     panel.classList.add('is-open');
-    mask.classList.add('is-open');
+    try { if (mask) mask.classList.add('is-open'); } catch (e) { /* 遮罩缺失不影响唤出 */ }
     nqcOpenedAt = Date.now(); // 刚打开的短暂窗口内忽略「点空白收起」，避免唤出手势自身合成的 click 立刻把面板关掉
     // 滑入是合成层动画：先让位移起步，列表 / 身份 / 存档计数统一挪到下一帧再刷新，
     // 避免开面板这一下同步重建列表 DOM、把起始帧顶住（以前点开时会先顿一下再滑）
@@ -7925,13 +7928,53 @@ function nqcRefreshOnOpen() {
 }
 
 // 面板是否真的在屏幕上：只认 DOM 状态，避免 isOpen 变量与 class 不同步时「点空白收不起来」
+/* 热更会留下旧模块实例，旧实例手里的 panel 变量指向的节点早就被移除了。
+   这里一律按 id 取当前真正挂在页面上的那个节点，谁的手势都能驱动它，
+   不会再出现「class 加上了、屏幕没反应」的假死。 */
+function nqcLivePanel() {
+    try {
+        const el = document.getElementById('nqc-panel');
+        if (el && el.isConnected) {
+            if (el !== panel) panel = el;
+            const mk = document.getElementById('nqc-mask');
+            if (mk && mk !== mask) mask = mk;
+            return el;
+        }
+    } catch (e) { /* 忽略 */ }
+    return null;
+}
+
 function panelVisible() {
-    return !!(panel && panel.classList && panel.classList.contains('is-open'));
+    try {
+        const el = document.getElementById('nqc-panel');
+        return !!(el && el.isConnected && el.classList.contains('is-open'));
+    } catch (e) { return false; }
+}
+
+/* 面板节点整个不存在时（热更换代被打断）重建一次，别让手势彻底失效 */
+let nqcHealingAt = 0;
+function nqcHealPanel() {
+    const now = Date.now();
+    if (now - nqcHealingAt < 5000) return false;
+    nqcHealingAt = now;
+    try {
+        console.warn('[nqc] 面板节点丢失，重建一次');
+        buildPanel();
+        renderList();
+        bindGesture();
+        bindDismiss();
+        try { updateIdentity(); } catch (e) { /* 忽略 */ }
+        return true;
+    } catch (e) {
+        console.warn('[nqc] 面板重建失败', e);
+        return false;
+    }
 }
 
 function closePanel() {
     // 以前这里只看 isOpen：一旦变量与 DOM 脱节（热更、外部改 class、存档卡跳转）就再也点不动，
     // 现在只要面板可见或 isOpen 为真，都强制收一次，重复调用零成本
+    nqcLivePanel();
     if (!isOpen && !panelVisible()) return;
     isOpen = false;
     // 收起时把还没执行的开面板刷新取消掉，避免关掉之后又重建一次列表
@@ -8409,6 +8452,42 @@ function nqcStartHotReload() {
 }
 
 export async function destroy() {
+    /* 热更换代前先把全局手势 / 点空白 / 边缘起手这几组监听彻底摘掉，
+       否则旧实例的监听会留在 document 上，和一个已经被移除的 panel 节点绑死，
+       表现就是「更新后怎么划都唤不出来，刷新页面才行」。 */
+    try {
+        const doc = document;
+        const h = doc._nqcHandlers;
+        if (h) {
+            doc.removeEventListener('touchstart', h.ts);
+            doc.removeEventListener('touchmove', h.tm);
+            doc.removeEventListener('touchend', h.te);
+            doc.removeEventListener('touchcancel', h.te);
+            doc.removeEventListener('mousedown', h.md);
+            doc.removeEventListener('mousemove', h.mm);
+            doc.removeEventListener('mouseup', h.mu);
+            if (h.pd) {
+                doc.removeEventListener('pointerdown', h.pd, true);
+                doc.removeEventListener('pointermove', h.pm, true);
+                doc.removeEventListener('pointerup', h.pu, true);
+                doc.removeEventListener('pointercancel', h.pu, true);
+            }
+            doc._nqcHandlers = null;
+        }
+        const dh = doc._nqcDismissHandlers;
+        if (dh) {
+            doc.removeEventListener('pointerdown', dh.pd, true);
+            doc.removeEventListener('click', dh.ck, true);
+            doc.removeEventListener('touchstart', dh.ts, true);
+            doc.removeEventListener('pointermove', dh.pm, true);
+            doc.removeEventListener('pointerup', dh.pu, true);
+            doc.removeEventListener('pointercancel', dh.pu, true);
+            doc._nqcDismissHandlers = null;
+        }
+        try { nqcArmOff(); } catch (e) { /* 忽略 */ }
+        isOpen = false;
+        try { if (mask) mask.classList.remove('is-open'); } catch (e) { /* 忽略 */ }
+    } catch (e) { /* 忽略 */ }
     try { if (nqcHotTimer) { clearInterval(nqcHotTimer); nqcHotTimer = null; } } catch (e) {}
     try { if (nqcToastTimer) { clearTimeout(nqcToastTimer); nqcToastTimer = null; } } catch (e) {}
     try { if (typeof nqcArchive !== 'undefined' && nqcArchive && typeof nqcArchive.destroy === 'function') nqcArchive.destroy(); } catch (e) {}
