@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.24.9';
+const MODULE_VERSION = '1.24.10';
 // 这一份实例的身份证：热更换代后旧实例的 destroy 可能晚到，
 // 只认自己建的节点，才不会把新实例刚挂上的面板一起清掉（清掉就再也拉不出侧边栏）
 const NQC_OWNER = 'o' + Math.random().toString(36).slice(2, 9);
@@ -510,7 +510,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.24.9';
+    var MODULE_VERSION = '1.24.10';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -7883,8 +7883,9 @@ function openPanel() {
     /* 以前只认 isOpen：某次被外部改 class 或热更打断后变量残留 true，
        之后怎么划都唤不出。现在只要 DOM 上没开，就把状态纠正过来照常打开。 */
     if (isOpen && panelVisible()) return;
+    if (!nqcLivePanel()) { nqcEnsureSelf(); }
     if (!panelVisible()) isOpen = false;
-    if (!nqcLivePanel()) { nqcHealPanel(); }
+    if (!nqcLivePanel()) { nqcHealingAt = 0; nqcHealPanel(); }
     nqcLivePanel();
     if (!panel) return;
     isOpen = true;
@@ -7968,6 +7969,40 @@ function nqcHealPanel() {
     } catch (e) {
         console.warn('[nqc] 面板重建失败', e);
         return false;
+    }
+}
+
+/* 自检：面板节点、遮罩、手势绑定、样式表任何一样丢了就补齐。
+   刷新后被浏览器回收、热更换代中断、外部脚本误删节点，都靠这里原地长回来。 */
+let nqcEnsureAt = 0;
+function nqcEnsureSelf() {
+    const now = Date.now();
+    if (now - nqcEnsureAt < 800) return;
+    nqcEnsureAt = now;
+    try {
+        let el = null;
+        try { el = document.getElementById('nqc-panel'); } catch (e) { /* 忽略 */ }
+        if (!el || !el.isConnected) {
+            nqcHealingAt = 0;             // 真缺了就别等冷却，立刻重建
+            nqcHealPanel();
+            return;
+        }
+        panel = el;
+        try {
+            let mk = document.getElementById('nqc-mask');
+            if (!mk) {
+                mk = document.createElement('div');
+                mk.id = 'nqc-mask';
+                mk.dataset.nqcOwn = NQC_OWNER;
+                document.body.appendChild(mk);
+            }
+            mask = mk;
+        } catch (e) { /* 忽略 */ }
+        // 手势监听被别人清掉时补绑（bindGesture 内部会先解绑再绑，重复调用安全）
+        try { if (!document._nqcHandlers) bindGesture(); } catch (e) { /* 忽略 */ }
+        try { nqcSyncOwnStyle(); } catch (e) { /* 忽略 */ }
+    } catch (e) {
+        console.warn('[nqc] 自检失败', e);
     }
 }
 
@@ -8632,8 +8667,25 @@ export async function init() {
     try {
         if (window._nqcUnloadHandler) window.removeEventListener('beforeunload', window._nqcUnloadHandler);
     } catch (e) { /* 忽略 */ }
-    window._nqcUnloadHandler = () => { try { destroy(); } catch (e) { /* 忽略 */ } };
+    /* 卸载时只停定时器，绝不再拆面板/解绑手势：
+       下拉刷新、返回手势、Safari 预渲染都可能触发 beforeunload 而最终没跳走，
+       以前这一拆就再也唤不出来，只能再刷新一次。 */
+    window._nqcUnloadHandler = () => {
+        try { if (nqcHotTimer) { clearInterval(nqcHotTimer); nqcHotTimer = null; } } catch (e) { /* 忽略 */ }
+    };
     window.addEventListener('beforeunload', window._nqcUnloadHandler);
+    window.addEventListener('pagehide', window._nqcUnloadHandler);
+    /* 从后台 / 往返缓存回来、或刷新后节点被浏览器回收：立刻自检并补齐，不等用户去划 */
+    try {
+        if (window._nqcPageShow) window.removeEventListener('pageshow', window._nqcPageShow);
+        window._nqcPageShow = function () { nqcEnsureSelf(); };
+        window.addEventListener('pageshow', window._nqcPageShow);
+        if (window._nqcVisHandler) document.removeEventListener('visibilitychange', window._nqcVisHandler);
+        window._nqcVisHandler = function () {
+            if (!document.hidden) nqcEnsureSelf();
+        };
+        document.addEventListener('visibilitychange', window._nqcVisHandler);
+    } catch (e) { /* 忽略 */ }
 
     console.log(`[${MODULE_NAME}] 初始化完成：左边缘右滑唤出面板（快捷指令 + 聊天存档，iOS 极简风）`);
 }
