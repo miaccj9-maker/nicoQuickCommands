@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.26.0';
+const MODULE_VERSION = '1.26.1';
 // 这一份实例的身份证：热更换代后旧实例的 destroy 可能晚到，
 // 只认自己建的节点，才不会把新实例刚挂上的面板一起清掉（清掉就再也拉不出侧边栏）
 const NQC_OWNER = 'o' + Math.random().toString(36).slice(2, 9);
@@ -510,7 +510,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.26.0';
+    var MODULE_VERSION = '1.26.1';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -7292,6 +7292,7 @@ function nqcColorInlineBuild(cfg, hsl) {
     box.appendChild(hd);
 
     const hi = nqcColorSlimRow(box, '色调', 'h', 360, hsl.h, '°');
+    const si = nqcColorSlimRow(box, '饱和', 's', 100, hsl.s, '%');
     const li = nqcColorSlimRow(box, '明暗', 'l', 100, hsl.l, '%');
     const ai = nqcColorSlimRow(box, '透明', 'a', 100, Math.round((hsl.a == null ? 1 : hsl.a) * 100), '%');
 
@@ -7316,11 +7317,30 @@ function nqcColorInlineBuild(cfg, hsl) {
 
     function push() {
         st.hsl.h = Number(hi.value);
+        st.hsl.s = Number(si.value);
         st.hsl.l = Number(li.value);
         st.hsl.a = Number(ai.value) / 100;
         nqcColorInlineSync();
     }
-    hi.addEventListener('input', push);
+    // 黑白美化里几乎所有颜色饱和都是 0：单拖色调会一点变化都没有，
+    // 所以动色调时自动把饱和度抬起来（纯白/纯黑也顺带挪进可见区间）
+    hi.addEventListener('input', function () {
+        st.hsl.h = Number(hi.value);
+        if (st.hsl.s < 6) {
+            st.hsl.s = 70;
+            si.value = '70';
+        }
+        if (st.hsl.l >= 97) {
+            st.hsl.l = 90;
+            li.value = '90';
+        } else if (st.hsl.l <= 3) {
+            st.hsl.l = 12;
+            li.value = '12';
+        }
+        st.hsl.a = Number(ai.value) / 100;
+        nqcColorInlineSync();
+    });
+    si.addEventListener('input', push);
     li.addEventListener('input', push);
     ai.addEventListener('input', push);
 
@@ -7372,15 +7392,19 @@ function nqcColorInlineSync() {
     if (swi) swi.style.background = 'rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',' + (Math.round(a * 100) / 100) + ')';
     if (val) val.textContent = text;
     const ho = box.querySelector('[data-o="h"]');
+    const so = box.querySelector('[data-o="s"]');
     const lo = box.querySelector('[data-o="l"]');
     const ao = box.querySelector('[data-o="a"]');
     if (ho) ho.textContent = hsl.h + '°';
+    if (so) so.textContent = hsl.s + '%';
     if (lo) lo.textContent = hsl.l + '%';
     if (ao) ao.textContent = Math.round(a * 100) + '%';
     const hi = box.querySelector('[data-k="h"]');
+    const si = box.querySelector('[data-k="s"]');
     const li = box.querySelector('[data-k="l"]');
     const ai = box.querySelector('[data-k="a"]');
     if (hi) hi.style.backgroundImage = 'linear-gradient(90deg,#ff3b30,#ffcc00,#34c759,#32ade6,#5856d6,#ff2d55,#ff3b30)';
+    if (si) si.style.backgroundImage = 'linear-gradient(90deg,hsl(' + hsl.h + ',0%,' + hsl.l + '%),hsl(' + hsl.h + ',100%,' + hsl.l + '%))';
     if (li) li.style.backgroundImage = 'linear-gradient(90deg,#000000,hsl(' + hsl.h + ',' + hsl.s + '%,50%),#ffffff)';
     if (ai) {
         ai.style.backgroundImage = 'linear-gradient(90deg,rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',0),rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',1)),repeating-conic-gradient(#e8e8ec 0% 25%,#ffffff 0% 50%)';
