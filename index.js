@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.24.5';
+const MODULE_VERSION = '1.24.6';
 // 这一份实例的身份证：热更换代后旧实例的 destroy 可能晚到，
 // 只认自己建的节点，才不会把新实例刚挂上的面板一起清掉（清掉就再也拉不出侧边栏）
 const NQC_OWNER = 'o' + Math.random().toString(36).slice(2, 9);
@@ -510,7 +510,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.24.5';
+    var MODULE_VERSION = '1.24.6';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -7262,6 +7262,22 @@ function buildPanel() {
             } catch (err) { /* 主页不影响面板主体 */ }
         });
     }
+    // 顶栏身份：ID 文字点一下进编辑；头像区空白处/右侧头像也能进（左侧头像仍开角色主页）
+    if (idNameEl) {
+        idNameEl.style.cursor = 'pointer';
+        idNameEl.title = '点击编辑头像与 ID';
+        idNameEl.addEventListener('click', (e) => { e.stopPropagation(); openIdentityEditor('label'); });
+    }
+    if (idUserImg) {
+        idUserImg.style.cursor = 'pointer';
+        idUserImg.title = '点击更换头像与 ID';
+        idUserImg.addEventListener('click', (e) => { e.stopPropagation(); openIdentityEditor('user'); });
+    }
+    const idAvs = panel.querySelector('.nqc-id-avs');
+    if (idAvs) {
+        idAvs.title = '点击更换头像与 ID';
+        idAvs.addEventListener('click', (e) => { if (e.target === idCharImg) return; openIdentityEditor(); });
+    }
     addBtn = panel.querySelector('#nqc-add-btn');
     addRow = panel.querySelector('#nqc-add-row');
     addBar = panel.querySelector('#nqc-add-bar');
@@ -7462,6 +7478,168 @@ function setImgSrc(img, src) {
     img.src = src;
 }
 
+/* ---------- 顶栏身份：头像图片与 ID 文案可自定义并持久化 ----------
+   存储跟着扩展设置走（同一个 chat-archive-manager 键），刷新/重启都在。
+   char = 左图，user = 右图，label = ID 文案；留空则回落到实时读取的角色/身份卡。 */
+const NQC_ID_KEY = 'chat-archive-manager';
+function nqcIdStore(){
+    try {
+        const c = nqcGetContext();
+        const es = c && (c.extensionSettings || c.extension_settings);
+        if (!es) return null;
+        if (!es[NQC_ID_KEY]) es[NQC_ID_KEY] = {};
+        const box = es[NQC_ID_KEY];
+        if (!box.identity || typeof box.identity !== 'object') box.identity = { char:'', user:'', label:'' };
+        if (typeof box.identity.char !== 'string') box.identity.char = '';
+        if (typeof box.identity.user !== 'string') box.identity.user = '';
+        if (typeof box.identity.label !== 'string') box.identity.label = '';
+        return box.identity;
+    } catch (e) { return null; }
+}
+function nqcIdSave(){
+    try { const c = nqcGetContext(); if (c && typeof c.saveSettingsDebounced === 'function') c.saveSettingsDebounced(); } catch (e) {}
+}
+/* 图片裁成正方形再压一层，避免几张原图把设置文件撑大 */
+function nqcSquareDataUrl(file, size, cb){
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; cb(v || ''); } };
+    try {
+        const fr = new FileReader();
+        fr.onload = () => {
+            const raw = String(fr.result || '');
+            const im = new Image();
+            im.onload = () => {
+                try {
+                    const side = Math.min(im.naturalWidth || im.width, im.naturalHeight || im.height) || 0;
+                    if (!side) return finish(raw);
+                    const cv = document.createElement('canvas');
+                    cv.width = cv.height = size;
+                    const cx = cv.getContext('2d');
+                    cx.drawImage(im, ((im.naturalWidth || im.width) - side) / 2, ((im.naturalHeight || im.height) - side) / 2, side, side, 0, 0, size, size);
+                    let out = '';
+                    try { out = cv.toDataURL('image/jpeg', 0.9); } catch (e) { out = raw; }
+                    finish(out);
+                } catch (e) { finish(raw); }
+            };
+            im.onerror = () => finish(raw);
+            im.src = raw;
+        };
+        fr.onerror = () => finish('');
+        fr.readAsDataURL(file);
+    } catch (e) { finish(''); }
+}
+
+let nqcIdDlg = null;
+let nqcIdDraft = null;
+let nqcIdSlot = 'char';
+let nqcIdReal = { char:'', user:'' };
+
+function nqcIdBuildDialog(){
+    if (nqcIdDlg) return nqcIdDlg;
+    const dlg = document.createElement('dialog');
+    dlg.id = 'nqc-id-dlg';
+    dlg.setAttribute('aria-label', '顶栏头像与 ID');
+    dlg.innerHTML =
+        '<div class="nqc-idlg-card">' +
+            '<div class="nqc-idlg-hd">' +
+                '<span class="nqc-idlg-title">头像与 ID</span>' +
+                '<span class="nqc-idlg-hint">点图片即可替换</span>' +
+            '</div>' +
+            '<div class="nqc-idlg-avs">' +
+                '<button type="button" class="nqc-idlg-pick" data-slot="char"><img alt=""><span>左 · 角色侧</span></button>' +
+                '<button type="button" class="nqc-idlg-pick" data-slot="user"><img alt=""><span>右 · 我的侧</span></button>' +
+            '</div>' +
+            '<label class="nqc-idlg-fld"><span>ID 文案</span>' +
+                '<input type="text" id="nqc-idlg-label" maxlength="60" placeholder="@user_one · @user_two" autocomplete="off" spellcheck="false"></label>' +
+            '<div class="nqc-idlg-ft">' +
+                '<button type="button" class="nqc-idlg-btn ghost" id="nqc-idlg-reset">恢复默认</button>' +
+                '<button type="button" class="nqc-idlg-btn" id="nqc-idlg-close">取消</button>' +
+                '<button type="button" class="nqc-idlg-btn primary" id="nqc-idlg-save">保存</button>' +
+            '</div>' +
+        '</div>' +
+        '<input type="file" accept="image/*" id="nqc-idlg-file" hidden>';
+    document.body.appendChild(dlg);
+
+    const fileIn = dlg.querySelector('#nqc-idlg-file');
+    const labelIn = dlg.querySelector('#nqc-idlg-label');
+
+    dlg.querySelectorAll('.nqc-idlg-pick').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            nqcIdSlot = btn.dataset.slot === 'user' ? 'user' : 'char';
+            fileIn.value = '';
+            fileIn.click();
+        });
+    });
+    fileIn.addEventListener('change', () => {
+        const f = fileIn.files && fileIn.files[0];
+        if (!f || !nqcIdDraft) return;
+        nqcSquareDataUrl(f, 320, (url) => {
+            if (!url || !nqcIdDraft) return;
+            nqcIdDraft[nqcIdSlot] = url;
+            nqcIdPaint();
+        });
+    });
+    dlg.querySelector('#nqc-idlg-reset').addEventListener('click', () => {
+        nqcIdDraft = { char:'', user:'', label:'' };
+        nqcIdPaint();
+    });
+    dlg.querySelector('#nqc-idlg-close').addEventListener('click', () => { try { dlg.close(); } catch (e) { dlg.removeAttribute('open'); } });
+    dlg.querySelector('#nqc-idlg-save').addEventListener('click', () => {
+        const box = nqcIdStore();
+        if (box && nqcIdDraft) {
+            box.char = nqcIdDraft.char || '';
+            box.user = nqcIdDraft.user || '';
+            box.label = String(nqcIdDraft.label || '').trim();
+            nqcIdSave();
+        }
+        try { dlg.close(); } catch (e) { dlg.removeAttribute('open'); }
+        updateIdentity();
+        try { window.showToast ? window.showToast('info', '顶栏头像与 ID 已保存') : toastr.info('顶栏头像与 ID 已保存'); } catch (e) {}
+    });
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) { try { dlg.close(); } catch (er) { dlg.removeAttribute('open'); } } });
+    dlg.addEventListener('close', () => { nqcIdDraft = null; });
+    nqcIdDlg = dlg;
+    return dlg;
+}
+
+function nqcIdPaint(){
+    if (!nqcIdDlg || !nqcIdDraft) return;
+    const pick = {
+        char: nqcIdDlg.querySelector('.nqc-idlg-pick[data-slot="char"] img'),
+        user: nqcIdDlg.querySelector('.nqc-idlg-pick[data-slot="user"] img'),
+    };
+    ['char','user'].forEach((k) => {
+        const img = pick[k];
+        if (!img) return;
+        const src = nqcIdDraft[k] || nqcIdReal[k] || '';
+        if (src) { img.src = src; img.style.visibility = ''; } else { img.removeAttribute('src'); }
+    });
+}
+
+function openIdentityEditor(focus){
+    const dlg = nqcIdBuildDialog();
+    const box = nqcIdStore() || { char:'', user:'', label:'' };
+    nqcIdReal = {
+        char: (idCharImg && idCharImg.currentSrc) || (idCharImg && idCharImg.src) || '',
+        user: (idUserImg && idUserImg.currentSrc) || (idUserImg && idUserImg.src) || '',
+    };
+    nqcIdDraft = { char: box.char || '', user: box.user || '', label: box.label || '' };
+    const labelIn = dlg.querySelector('#nqc-idlg-label');
+    labelIn.value = nqcIdDraft.label;
+    labelIn.placeholder = nqcOnPanelName() || '@user_one · @user_two';
+    dlg.dataset.night = (panel && panel.classList.contains('night')) ? '1' : '0';
+    nqcIdPaint();
+    try { dlg.showModal(); } catch (e) { dlg.setAttribute('open', ''); }
+    if (focus === 'label') setTimeout(() => { try { labelIn.focus(); labelIn.select(); } catch (e) {} }, 60);
+    // 打开时把真实图补进草稿预览（没自定图时预览当前角色/身份卡头像）
+    nqcIdPaint();
+}
+
+/* 当前实时算出来的那行名字，作为 ID 输入框的占位提示 */
+function nqcOnPanelName(){
+    return idNameEl ? String(idNameEl.dataset.real || idNameEl.textContent || '') : '';
+}
+
 function updateIdentity() {
     if (!panel || !idNameEl) return;
     const c = nqcGetContext();
@@ -7492,24 +7670,33 @@ function updateIdentity() {
         try { return (c.getThumbnailUrl ? c.getThumbnailUrl(type, file) : '') || ''; } catch (e) { return ''; }
     };
 
+    const ido = nqcIdStore() || { char:'', user:'', label:'' };
+    const realUser = personaAvatar ? thumb('persona', personaAvatar) : '/img/user-default.png';
+    const realChar = (ch && ch.avatar)
+        ? (isGroup ? ('/characters/' + encodeURIComponent(ch.avatar))
+                   : (thumb('avatar', ch.avatar) || ('/characters/' + encodeURIComponent(ch.avatar))))
+        : '';
+    nqcIdReal = { char: realChar, user: realUser || '' };
+
     if (idUserImg) {
-        const uSrc = personaAvatar ? thumb('persona', personaAvatar) : '/img/user-default.png';
-        setImgSrc(idUserImg, uSrc || '/img/user-default.png');
+        setImgSrc(idUserImg, ido.user || realUser || '/img/user-default.png');
         idUserImg.style.display = '';
     }
     if (idCharImg) {
-        if (ch && ch.avatar) {
-            const charSrc = isGroup
-                ? ('/characters/' + encodeURIComponent(ch.avatar))
-                : (thumb('avatar', ch.avatar) || ('/characters/' + encodeURIComponent(ch.avatar)));
-            setImgSrc(idCharImg, charSrc);
+        if (ido.char) {
+            setImgSrc(idCharImg, ido.char);
+            idCharImg.style.display = '';
+        } else if (realChar) {
+            setImgSrc(idCharImg, realChar);
             idCharImg.style.display = '';
         } else {
             idCharImg.style.display = 'none';
         }
     }
-    idNameEl.textContent = [userName, charName].filter(Boolean).join(' & ');
-    idNameEl.title = idNameEl.textContent;
+    const realLabel = [userName, charName].filter(Boolean).join(' & ');
+    idNameEl.dataset.real = realLabel;
+    idNameEl.textContent = (ido.label || '').trim() || realLabel;
+    idNameEl.title = idNameEl.textContent + ' · 点击编辑头像与 ID';
 }
 
 function bindIdentityEvents() {

@@ -6270,3 +6270,150 @@
 /* v1.24.5 存档头尾巴上那句「N 个有存档 / 共 N 个角色」不再显示 */
 #nqc-panel .nqc-arc-stats,
 #nqc-panel .nqc-arc.is-open .nqc-arc-stats { display: none !important; }
+
+/* ============================================================
+   v1.24.6 · 顶栏身份编辑弹层（头像图片 / ID 文案）
+   原生 dialog 进 top layer，不受面板 transform 与滚动裁切影响
+   ============================================================ */
+#nqc-id-dlg {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 22px;
+    border: 0;
+    background: transparent;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 2147483000;
+}
+#nqc-id-dlg:not([open]) { display: none; }
+#nqc-id-dlg[hidden] { display: none; }
+#nqc-id-dlg::backdrop { background: rgba(0, 0, 0, .54); }
+
+#nqc-id-dlg .nqc-idlg-card {
+    width: min(88vw, 344px);
+    max-height: min(74vh, 560px);
+    overflow: auto;
+    box-sizing: border-box;
+    padding: 18px 18px 14px;
+    border-radius: 20px;
+    background: #ffffff;
+    box-shadow: 0 26px 64px -22px rgba(0, 0, 0, .46);
+    font-family: inherit;
+    -webkit-overflow-scrolling: touch;
+}
+#nqc-id-dlg[data-night="1"] .nqc-idlg-card {
+    background: #161618;
+    box-shadow: 0 26px 64px -20px rgba(0, 0, 0, .78);
+}
+
+#nqc-id-dlg .nqc-idlg-hd {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 14px;
+}
+#nqc-id-dlg .nqc-idlg-title {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: .01em;
+    color: #111114;
+}
+#nqc-id-dlg[data-night="1"] .nqc-idlg-title { color: #f2f2f7; }
+#nqc-id-dlg .nqc-idlg-hint { font-size: 11px; color: #9a9aa0; }
+
+#nqc-id-dlg .nqc-idlg-avs {
+    display: flex;
+    gap: 14px;
+    justify-content: center;
+    margin-bottom: 16px;
+}
+#nqc-id-dlg .nqc-idlg-pick {
+    appearance: none;
+    border: 0;
+    background: none;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+    font: inherit;
+    color: inherit;
+}
+#nqc-id-dlg .nqc-idlg-pick img {
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+    object-fit: cover;
+    background: #f0f0f3;
+    box-shadow: 0 0 0 1.5px rgba(0, 0, 0, .08);
+    transition: transform .16s ease;
+    display: block;
+}
+#nqc-id-dlg[data-night="1"] .nqc-idlg-pick img {
+    background: #232326;
+    box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .14);
+}
+#nqc-id-dlg .nqc-idlg-pick:active img { transform: scale(.95); }
+#nqc-id-dlg .nqc-idlg-pick span { font-size: 11px; color: #8e8e93; }
+
+#nqc-id-dlg .nqc-idlg-fld { display: block; margin-bottom: 16px; }
+#nqc-id-dlg .nqc-idlg-fld > span {
+    display: block;
+    font-size: 11.5px;
+    color: #8e8e93;
+    margin-bottom: 6px;
+}
+#nqc-id-dlg .nqc-idlg-fld input {
+    width: 100%;
+    box-sizing: border-box;
+    height: 38px;
+    padding: 0 12px;
+    border-radius: 11px;
+    border: 1px solid rgba(0, 0, 0, .08);
+    background: #f6f6f8;
+    font-size: 13px;
+    color: #111114;
+    outline: none;
+    font-family: inherit;
+    -webkit-appearance: none;
+}
+#nqc-id-dlg[data-night="1"] .nqc-idlg-fld input {
+    border-color: rgba(255, 255, 255, .1);
+    background: #1f1f22;
+    color: #f2f2f7;
+}
+#nqc-id-dlg .nqc-idlg-fld input:focus {
+    border-color: rgba(0, 0, 0, .22);
+    background: #ffffff;
+}
+#nqc-id-dlg[data-night="1"] .nqc-idlg-fld input:focus {
+    border-color: rgba(255, 255, 255, .28);
+    background: #26262a;
+}
+
+#nqc-id-dlg .nqc-idlg-ft { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
+#nqc-id-dlg .nqc-idlg-btn {
+    appearance: none;
+    border: 0;
+    height: 34px;
+    padding: 0 14px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    cursor: pointer;
+    background: #f1f1f4;
+    color: #3a3a3f;
+    font-family: inherit;
+}
+#nqc-id-dlg[data-night="1"] .nqc-idlg-btn { background: #26262a; color: #e6e6ec; }
+#nqc-id-dlg .nqc-idlg-btn.ghost { background: transparent; color: #8e8e93; padding: 0 6px; margin-right: auto; }
+#nqc-id-dlg .nqc-idlg-btn.primary { background: #111114; color: #ffffff; }
+#nqc-id-dlg[data-night="1"] .nqc-idlg-btn.primary { background: #f2f2f7; color: #111114; }
+#nqc-id-dlg .nqc-idlg-btn:active { transform: scale(.97); }
