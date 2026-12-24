@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.24.10';
+const MODULE_VERSION = '1.24.11';
 // 这一份实例的身份证：热更换代后旧实例的 destroy 可能晚到，
 // 只认自己建的节点，才不会把新实例刚挂上的面板一起清掉（清掉就再也拉不出侧边栏）
 const NQC_OWNER = 'o' + Math.random().toString(36).slice(2, 9);
@@ -510,7 +510,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.24.10';
+    var MODULE_VERSION = '1.24.11';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -7925,6 +7925,7 @@ function nqcRefreshOnOpen() {
         console.warn('[nqc] 面板内容刷新失败（不影响开关）', e);
     }
     // 存档区：首次打开才拉取角色存档数量（懒加载，启动零请求）
+    try { nqcRemountArchive(); } catch (e) { /* 忽略 */ }
     try { nqcArchive.onPanelOpen(); } catch (e) { console.warn('[nqc-arc] 存档区加载失败', e); }
 }
 
@@ -7961,10 +7962,7 @@ function nqcHealPanel() {
     try {
         console.warn('[nqc] 面板节点丢失，重建一次');
         buildPanel();
-        renderList();
-        bindGesture();
-        bindDismiss();
-        try { updateIdentity(); } catch (e) { /* 忽略 */ }
+        nqcRebindUI();
         return true;
     } catch (e) {
         console.warn('[nqc] 面板重建失败', e);
@@ -7972,13 +7970,46 @@ function nqcHealPanel() {
     }
 }
 
+/* 面板被重建后，把所有挂在新节点上的模块重新认领一遍。
+   以前只补了列表和手势，存档区 / 主题页 / 顶栏身份都还指着已经删掉的旧节点，
+   表现就是「存档模块整个空了」。 */
+let nqcArcBoundPanel = null;
+function nqcRebindUI() {
+    try { renderList(); } catch (e) { /* 忽略 */ }
+    try { bindGesture(); } catch (e) { /* 忽略 */ }
+    try { bindDismiss(); } catch (e) { /* 忽略 */ }
+    try { updateIdentity(); } catch (e) { /* 忽略 */ }
+    try { bindIdentityEvents(); } catch (e) { /* 忽略 */ }
+    try { nqcMountThemeView(); } catch (e) { /* 忽略 */ }
+    try { nqcSyncThemeMode(); } catch (e) { /* 忽略 */ }
+    try { nqcSyncCommandChrome(); } catch (e) { /* 忽略 */ }
+    if (activePage === 3) { try { nqcRenderThemeView(); } catch (e) { /* 忽略 */ } }
+    else if (activePage === 4) { try { nqcRenderHotView(); } catch (e) { /* 忽略 */ } }
+    return nqcRemountArchive();
+}
+
+/* 存档区只在面板换过节点后重挂一次；同一块面板上重复调用是空操作 */
+function nqcRemountArchive() {
+    try {
+        if (nqcArcBoundPanel === panel) return true;
+        nqcArchive.init();
+        nqcArcBoundPanel = panel;
+        return true;
+    } catch (e) {
+        console.warn('[nqc-arc] 存档区重挂失败', e);
+        return false;
+    }
+}
+
 /* 自检：面板节点、遮罩、手势绑定、样式表任何一样丢了就补齐。
    刷新后被浏览器回收、热更换代中断、外部脚本误删节点，都靠这里原地长回来。 */
 let nqcEnsureAt = 0;
+let nqcBooted = false;
 function nqcEnsureSelf() {
     const now = Date.now();
     if (now - nqcEnsureAt < 800) return;
     nqcEnsureAt = now;
+    if (!nqcBooted) return; // 首轮 init 还没跑完，交给 init 自己装配
     try {
         let el = null;
         try { el = document.getElementById('nqc-panel'); } catch (e) { /* 忽略 */ }
@@ -8648,7 +8679,7 @@ export async function init() {
     // 角色主题绑定：迁移旧数据 + 挂角色切换事件（主题列表按需读取，启动零请求）
     try { nqcInitTheme(); } catch (e) { console.warn('[nqc-theme] 主题绑定初始化失败', e); }
     // 存档区：DOM 已就绪，绑定刷新 / 筛选并挂载酒馆事件（数据在首次打开面板时才拉取）
-    try { nqcArchive.init(); } catch (e) { console.warn('[nqc-arc] 存档区初始化失败（不影响快捷指令）', e); }
+    try { nqcArchive.init(); nqcArcBoundPanel = panel; } catch (e) { console.warn('[nqc-arc] 存档区初始化失败（不影响快捷指令）', e); }
     nqcStartHotReload();
     // 头像增强：裁剪器 / 动态头像 / 位置缩放（独立扩展已并入，无需再装 nico-st-avatar-plus）
     try { nqcMountAvatarPlus(); } catch (e) { console.warn('[nqc-av] 头像增强挂载失败', e); }
@@ -8687,6 +8718,7 @@ export async function init() {
         document.addEventListener('visibilitychange', window._nqcVisHandler);
     } catch (e) { /* 忽略 */ }
 
+    nqcBooted = true;
     console.log(`[${MODULE_NAME}] 初始化完成：左边缘右滑唤出面板（快捷指令 + 聊天存档，iOS 极简风）`);
 }
 
