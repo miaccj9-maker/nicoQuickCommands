@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.24.12';
+const MODULE_VERSION = '1.24.13';
 // 这一份实例的身份证：热更换代后旧实例的 destroy 可能晚到，
 // 只认自己建的节点，才不会把新实例刚挂上的面板一起清掉（清掉就再也拉不出侧边栏）
 const NQC_OWNER = 'o' + Math.random().toString(36).slice(2, 9);
@@ -510,7 +510,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.24.12';
+    var MODULE_VERSION = '1.24.13';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -8031,6 +8031,8 @@ function nqcEnsureSelf() {
         } catch (e) { /* 忽略 */ }
         // 手势监听被别人清掉时补绑（bindGesture 内部会先解绑再绑，重复调用安全）
         try { if (!document._nqcHandlers) bindGesture(); } catch (e) { /* 忽略 */ }
+        // 魔法棒里的唤出项也可能被清掉（酒馆重排菜单），顺手补回
+        try { nqcMountWand(); } catch (e) { /* 忽略 */ }
         try { nqcSyncOwnStyle(); } catch (e) { /* 忽略 */ }
     } catch (e) {
         console.warn('[nqc] 自检失败', e);
@@ -8661,6 +8663,66 @@ function nqrIsLive() {
     try { return !!(window.__nqcLive && window.__nqcLive.disable === destroy); } catch (e) { return true; }
 }
 
+/* 魔法棒菜单里的唤出按钮：左边缘右滑失效时的兜底入口。
+   菜单项挂在 #extensionsMenu 里，和酒馆自己往魔法棒里加的项同一套外壳。 */
+function nqcMountWand() {
+    try {
+        var menu = document.getElementById('extensionsMenu');
+        if (!menu) return false;
+        var cur = menu.querySelector('.nqc-wand-it');
+        if (cur && cur.getAttribute('data-nqc-v') === MODULE_VERSION) return true;
+        var olds = menu.querySelectorAll('.nqc-wand-it');
+        for (var i = 0; i < olds.length; i++) { try { olds[i].parentNode.removeChild(olds[i]); } catch (e) { /* 忽略 */ } }
+        var box = menu.querySelector('.nqc-wand-box');
+        if (!box) {
+            box = document.createElement('div');
+            box.className = 'extension_container nqc-wand-box';
+            menu.appendChild(box);
+        }
+        var it = document.createElement('div');
+        it.className = 'list-group-item flex-container flexGap5 interactable nqc-wand-it';
+        it.setAttribute('data-nqc-v', MODULE_VERSION);
+        it.setAttribute('tabindex', '0');
+        it.title = '唤出 Nico 侧边栏';
+        var ic = document.createElement('div');
+        ic.className = 'fa-solid fa-bars-staggered extensionsMenuExtensionButton';
+        var tx = document.createElement('span');
+        tx.textContent = '侧边栏';
+        it.appendChild(ic);
+        it.appendChild(tx);
+        var nqcWandFire = function (ev) {
+            try { if (ev) { ev.preventDefault(); ev.stopPropagation(); } } catch (e) { /* 忽略 */ }
+            try { menu.style.display = 'none'; } catch (e) { /* 忽略 */ }
+            try {
+                if (typeof window.__nqcWake === 'function') window.__nqcWake();
+                else openPanel();
+            } catch (e) { console.warn('[nqc] 魔法棒唤出失败', e); }
+        };
+        it.addEventListener('click', nqcWandFire);
+        it.addEventListener('keydown', function (ev) {
+            if (ev && (ev.key === 'Enter' || ev.key === ' ')) nqcWandFire(ev);
+        });
+        box.appendChild(it);
+        return true;
+    } catch (e) { return false; }
+}
+
+/* 魔法棒菜单是酒馆在 initExtensions 里才塞进 body 的，早加载时可能还不存在：短轮询补齐 */
+var nqcWandTimer = null;
+var nqcWandTries = 0;
+function nqcWandEnsure() {
+    if (nqcMountWand()) {
+        if (nqcWandTimer) { clearInterval(nqcWandTimer); nqcWandTimer = null; }
+        return;
+    }
+    if (nqcWandTries++ > 40) {
+        if (nqcWandTimer) { clearInterval(nqcWandTimer); nqcWandTimer = null; }
+        return;
+    }
+    if (!nqcWandTimer) {
+        nqcWandTimer = setInterval(function () { nqcWandEnsure(); }, 500);
+    }
+}
 /* 模块一加载就把边缘手势挂住：init 被别的事打断、或其它扩展热更打断执行顺序，
    手势依旧在，划一下能自己把面板装出来（openPanel → 自检 → 重建）。 */
 try {
@@ -8679,6 +8741,7 @@ export async function init() {
     buildPanel();
     renderList();
     bindGesture();
+    try { nqcWandEnsure(); } catch (e) { /* 忽略 */ }
     // 先让浏览器把面板画出来，再干后面的活：
     // 建 DOM + 挂事件 + 拉数据挤在一条任务里，热更换代时就是肉眼可见的「卡一下」
     await nqrNextFrame();
