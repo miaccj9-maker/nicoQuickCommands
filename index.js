@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.27.0';
+const MODULE_VERSION = '1.28.0';
 // 这一份实例的身份证：热更换代后旧实例的 destroy 可能晚到，
 // 只认自己建的节点，才不会把新实例刚挂上的面板一起清掉（清掉就再也拉不出侧边栏）
 const NQC_OWNER = 'o' + Math.random().toString(36).slice(2, 9);
@@ -510,7 +510,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.27.0';
+    var MODULE_VERSION = '1.28.0';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -7078,6 +7078,8 @@ function nqcColorInject(css) {
         document.head.appendChild(el);
     }
     el.textContent = css;
+    // 复刻界面跟着一起变，拖滑条时能直接看到
+    if (nqcMockState.frame) window.requestAnimationFrame(nqcMockSync);
 }
 
 function nqcColorSave() {
@@ -7195,64 +7197,428 @@ function nqcColorSection(modName, cnt, open, body) {
     return sec;
 }
 
-// 挑模块里出现最多、又够实的一个颜色，用来画示意
-function nqcColorModTop(name) {
-    const st = nqcColorState;
-    const m = (st.mods || []).filter(function (x) { return x.name === name; })[0];
-    if (!m) return '';
-    let best = null;
-    Object.keys(m.items).forEach(function (k) {
-        const it = m.items[k];
-        const c = nqcColorParse(it.text);
-        if (c && c.a < 0.35) return;
-        if (!best || it.count > best.count) best = it;
+/* ================= 界面复刻 =================
+ * 在面板里开一个 iframe，把酒馆自己的 style.css + 当前美化的 custom-style 原样塞进去，
+ * 再把真实聊天楼层与输入条的 DOM 克隆进来——所以它就是「一比一」的样子，
+ * 点界面上的任意一块，就展开那块颜色的滑条。
+ */
+var nqcMockState = { frame: null, doc: null, css: '', builtFor: '', hl: null };
+
+var NQC_MOCK_LINKS = [
+    'style.css',
+    'css/st-tailwind.css',
+    'css/fontawesome.min.css',
+    'css/solid.min.css',
+    'css/mobile-styles.css',
+    'webfonts/NotoSans/stylesheet.css'
+];
+
+// 酒馆把主题变量、字号缩放(--fontScale)这些写在 :root 上。
+// CSSOM 在扩展里遍历不到（规则读不出声明），所以按固定清单把实时值抄过去：
+// 字号缩放、模糊强度、阴影宽度、字体、气泡右侧留白、头像高度这些决定了「长得像不像」
+var NQC_MOCK_VARS = [
+    '--fontScale', '--mainFontFamily', '--monoFontFamily', '--mainFontSize',
+    '--blurStrength', '--shadowWidth', '--mes-right-spacing', '--avatar-base-height',
+    '--SmartThemeBlurTintColor', '--SmartThemeChatTintColor'
+];
+
+function nqcMockRootCss() {
+    var cs = getComputedStyle(document.documentElement);
+    var out = '';
+    NQC_MOCK_VARS.forEach(function (n) {
+        var v = '';
+        try { v = cs.getPropertyValue(n).trim(); } catch (e) { v = ''; }
+        if (v) out += n + ':' + v + ';';
     });
-    return best ? best.text : '';
+    NQC_COLOR_STD.forEach(function (def) {
+        var v = '';
+        try { v = nqcColorReadStd(def.k); } catch (e) { v = ''; }
+        if (v) out += def.v + ':' + v + ';';
+    });
+    // 必须用 :root，写 html 会被 style.css 里 :root 的声明压过去（字号就变回 100%）
+    return out ? ':root{' + out + '}' : '';
 }
 
-// 挑模块里「选择器命中某关键词」且出现最多、又够实的一个颜色（用来区分我的/对方气泡）
-function nqcColorModTopBy(name, re) {
-    const st = nqcColorState;
-    const m = (st.mods || []).filter(function (x) { return x.name === name; })[0];
-    if (!m) return '';
-    let best = null;
-    Object.keys(m.items).forEach(function (k) {
-        const it = m.items[k];
-        const sels = (it.sels || []).join(' , ');
-        if (!re.test(sels)) return;
-        const c = nqcColorParse(it.text);
-        if (c && c.a < 0.35) return;
-        if (!best || it.count > best.count) best = it;
-    });
-    return best ? best.text : '';
+function nqcMockFallbackMes(user) {
+    var name = user ? '你' : 'Assistant';
+    var txt = user ? '……我也是，先在门口等你。' : '灯还亮着，进来吧。';
+    return '<div class="mes" is_user="' + (user ? 'true' : 'false') + '" is_system="false">' +
+        '<div class="mesAvatarWrapper"><div class="avatar"><img src="img/five.png" alt=""></div></div>' +
+        '<div class="mes_block"><div class="ch_name flex-container"><span class="name_text">' + name + '</span>' +
+        '<small class="timestamp">10:10 PM</small></div>' +
+        '<div class="mes_text">' + txt + '</div></div></div>';
 }
 
-// 顶部那块「界面示意」：顶栏 / 对方气泡 / 我的气泡 / 输入条 各取当前主色
-function nqcColorRenderPv() {
-    const box = document.getElementById('nqc-cl-pv');
+// 拿真实楼层克隆两屏：一条对方、一条我的
+function nqcMockBody() {
+    var chat = document.getElementById('chat');
+    var list = chat ? chat.querySelectorAll('.mes') : [];
+    var ai = null;
+    var i;
+    for (i = list.length - 1; i >= 0; i--) {
+        if (list[i].getAttribute('is_user') !== 'true') { ai = list[i]; break; }
+    }
+    if (!ai && list.length) ai = list[0];
+
+    var aiHtml = '';
+    var meHtml = '';
+    nqcMockState.fallback = false;
+    if (ai) {
+        var a = ai.cloneNode(true);
+        aiHtml = a.outerHTML;
+        var u = ai.cloneNode(true);
+        u.setAttribute('is_user', 'true');
+        u.setAttribute('is_system', 'false');
+        var nm = u.querySelector('.name_text');
+        if (nm) nm.textContent = '你';
+        var tx = u.querySelector('.mes_text');
+        if (tx) tx.innerHTML = '……我也是，先在门口等你。';
+        meHtml = u.outerHTML;
+    } else {
+        nqcMockState.fallback = true;
+        aiHtml = nqcMockFallbackMes(false);
+        meHtml = nqcMockFallbackMes(true);
+    }
+
+    var f = document.getElementById('send_form');
+    var formHtml = '';
+    if (f) {
+        var fc = f.cloneNode(true);
+        Array.prototype.forEach.call(fc.querySelectorAll('#qr--bar, .qr--buttons'), function (n) {
+            if (n.parentNode) n.parentNode.removeChild(n);
+        });
+        Array.prototype.forEach.call(fc.querySelectorAll('[id^="script_container_"]'), function (n) {
+            if (n.parentNode) n.parentNode.removeChild(n);
+        });
+        formHtml = fc.outerHTML;
+    }
+
+    // 手机宽度下酒馆没有独立顶栏，硬塞一条空 div 只会误导，就不放了
+    return '<div id="chat">' + aiHtml + meHtml + '</div>' +
+        '<div id="form_sheld">' + formHtml + '</div>';
+}
+
+function nqcMockHtml() {
+    var links = NQC_MOCK_LINKS.map(function (h) {
+        return '<link rel="stylesheet" href="' + h + '">';
+    }).join('');
+    var fit = [
+        'html,body{margin:0;padding:0;height:100%;background:transparent;overflow:hidden}',
+        '#sheld{position:relative!important;inset:auto!important;margin:0!important;width:100%!important;',
+        'height:100%!important;max-height:100%!important;border-radius:0!important;box-shadow:none!important;',
+        'display:flex!important;flex-direction:column;min-height:0}',
+        'body>#chat,#sheld>#chat{flex:1 1 auto!important;min-height:0;overflow-y:auto!important;height:auto!important}',
+        '#sheld>#form_sheld{flex:0 0 auto}',
+        '#chat .mes{margin-left:0!important;margin-right:0!important}',
+        '.nqc-hl{outline:2px solid #0a84ff!important;outline-offset:-2px!important;border-radius:6px}',
+        '*{cursor:pointer!important}'
+    ].join('');
+    var pull = [
+        '(function(){',
+        'var last="",lastV="";',
+        'var vars=' + JSON.stringify(NQC_MOCK_VARS) + ';',
+        'function varsCss(){',
+        '  var cs=parent.getComputedStyle(parent.document.documentElement),o="";',
+        '  for(var i=0;i<vars.length;i++){var v="";try{v=(cs.getPropertyValue(vars[i])||"").trim();}catch(e){}if(v)o+=vars[i]+":"+v+";";}',
+        '  return o;',
+        '}',
+        'function pull(){',
+        '  try{',
+        '    var s=parent.document.getElementById("custom-style"),c=s?s.textContent:"";',
+        '    var t=document.getElementById("nqc-m-theme");',
+        '    if(t&&c&&c!==last){last=c;t.textContent=c;}',
+        '    var v=varsCss(),r=document.getElementById("nqc-m-root");',
+        '    if(r&&v&&v!==lastV){lastV=v;r.textContent=":root{"+v+"}";}',
+        '  }catch(e){}',
+        '}',
+        'setInterval(pull,350);pull();',
+        '})();'
+    ].join('');
+    return '<!doctype html><html><head><meta charset="utf-8">' + links +
+        '<style id="nqc-m-root">' + nqcMockRootCss() + '</style>' +
+        '<style id="nqc-m-theme"></style>' +
+        '<style id="nqc-m-fit">' + fit + '</style>' +
+        '</head><body><div id="sheld">' + nqcMockBody() + '</div>' +
+        '<script>' + pull + '<\/script></body></html>';
+}
+
+function nqcMockKey() {
+    var n = document.getElementById('nqc-cl-name');
+    return (n ? n.textContent : '') + '|' + Date.now();
+}
+
+function nqcMockSync() {
+    var st = nqcMockState;
+    if (!st.doc) return;
+    var live = document.getElementById('custom-style');
+    var css = live ? live.textContent : '';
+    var el = st.doc.getElementById('nqc-m-theme');
+    if (!el || css === st.css) return;
+    st.css = css;
+    el.textContent = css;
+}
+
+// 酒馆设置（字号缩放之类）可能比面板晚就绪，起来后再补一次变量
+function nqcMockSyncVars() {
+    var st = nqcMockState;
+    if (!st.doc) return;
+    var el = st.doc.getElementById('nqc-m-root');
+    var css = nqcMockRootCss();
+    if (el && css && el.textContent !== css) el.textContent = css;
+}
+
+function nqcMockEnsure() {
+    var box = document.getElementById('nqc-cl-mock');
     if (!box) return;
-    const bar = nqcColorModTop('顶栏') || nqcColorReadStd('blur_tint_color');
-    // 气泡真实底色就是酒馆这两个变量，直接读页面实时值，读不到再退回模块主色
-    const cssVarOf = function (n) {
-        try { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); } catch (e) { return ''; }
+    if (!nqcMockState.frame) {
+        if (!box.clientWidth) return;
+        nqcMockBuild();
+        return;
+    }
+    // 上次建的时候聊天还是空的（只有占位气泡），等真的有楼层了再换真身
+    if (nqcMockState.fallback && !nqcColorState.edit) {
+        var chat = document.getElementById('chat');
+        if (chat && chat.querySelector('.mes')) {
+            nqcMockBuild();
+            return;
+        }
+    }
+    // 面板宽度变了（转屏/窗口缩放）就把复刻的视口一起改，别让它按旧宽度排版
+    var w = box.clientWidth;
+    if (w && Math.abs((parseFloat(nqcMockState.frame.style.width) || 0) - w) > 2) {
+        nqcMockState.frame.style.width = w + 'px';
+    }
+    nqcMockSync();
+}
+
+function nqcMockReset() {
+    var st = nqcMockState;
+    st.css = '';
+    st.builtFor = '';
+    if (st.frame) nqcMockBuild();
+}
+
+function nqcMockBuild() {
+    var st = nqcMockState;
+    var box = document.getElementById('nqc-cl-mock');
+    if (!box) return;
+    var w = box.clientWidth || 320;
+    if (st.frame) {
+        if (st.frame.parentNode) st.frame.parentNode.removeChild(st.frame);
+        st.frame = null;
+        st.doc = null;
+    }
+    var fr = document.createElement('iframe');
+    fr.className = 'nqc-cl-mockf';
+    fr.setAttribute('scrolling', 'no');
+    fr.setAttribute('title', '当前美化界面预览（可点击改色）');
+    fr.style.width = w + 'px';
+    box.appendChild(fr);
+    st.frame = fr;
+    try {
+        var d = fr.contentDocument;
+        d.open();
+        d.write(nqcMockHtml());
+        d.close();
+        st.doc = d;
+    } catch (e) {
+        return;
+    }
+    st.css = '';
+    nqcMockSync();
+    nqcMockBind(d);
+    setTimeout(nqcMockSyncVars, 1200);
+    // 滚到最新一条
+    try {
+        var c = d.getElementById('chat');
+        if (c) c.scrollTop = c.scrollHeight;
+    } catch (e) { /* 忽略 */ }
+}
+
+function nqcMockBind(d) {
+    if (!d || d.__nqcBound) return;
+    d.__nqcBound = true;
+    d.addEventListener('click', function (e) {
+        var t = e.target;
+        var hit = nqcMockResolve(t, d);
+        if (!hit) return;
+        e.preventDefault();
+        e.stopPropagation();
+        nqcMockHighlight(hit.el);
+        nqcMockOpen(hit.use, hit.el);
+    }, true);
+}
+
+function nqcMockResolve(el, d) {
+    if (!el || !el.closest) return null;
+    var q = function (s) { return el.closest(s); };
+    var o;
+    if ((o = q('#options_button'))) return { use: '魔法棒菜单', el: o };
+    if ((o = q('#send_but'))) return { use: '发送键', el: o };
+    if ((o = q('#nonQRFormItems'))) return { use: '输入框', el: o };
+    if ((o = q('#send_form'))) return { use: '输入框', el: o };
+    var mes = q('.mes');
+    if (mes) {
+        var me = mes.getAttribute('is_user') === 'true';
+        if ((o = q('.mes_text'))) return { use: '气泡正文', el: o, mes: mes };
+        if ((o = q('.mesAvatarWrapper'))) return { use: '头像', el: o, mes: mes };
+        if ((o = q('.avatar'))) return { use: '头像', el: o, mes: mes };
+        if ((o = q('.ch_name'))) return { use: '角色名时间', el: o, mes: mes };
+        return { use: me ? '我的气泡' : '气泡底', el: mes, mes: mes };
+    }
+    if ((o = q('#top-bar'))) return { use: '顶栏', el: o };
+    if ((o = q('#top-settings-holder'))) return { use: '顶栏', el: o };
+    return null;
+}
+
+function nqcMockHighlight(el) {
+    var st = nqcMockState;
+    if (st.hl && st.hl.classList) st.hl.classList.remove('nqc-hl');
+    st.hl = el || null;
+    if (el && el.classList) el.classList.add('nqc-hl');
+}
+
+// 从色板里挑出「用途=这块界面」里出现最多的那个颜色
+function nqcMockFind(use) {
+    var st = nqcColorState;
+    var best = null;
+    (st.mods || []).forEach(function (mod) {
+        Object.keys(mod.items).forEach(function (k) {
+            var it = mod.items[k];
+            if (it.use !== use) return;
+            if (!best || it.count > best.it.count) best = { mod: mod.name, it: it };
+        });
+    });
+    return best;
+}
+
+// 把点到的元素（含它的 ::before/::after、父级背景）实际用的颜色收集起来
+function nqcMockColorsOf(el, win) {
+    var out = [];
+    var push = function (v) {
+        if (!v || v === 'transparent' || v.indexOf('rgba(0, 0, 0, 0)') === 0) return;
+        if (out.indexOf(v) < 0) out.push(v);
     };
-    const mine = cssVarOf('--SmartThemeUserMesBlurTintColor') || nqcColorModTopBy('聊天气泡', /is_user/i) || nqcColorModTop('聊天楼层');
-    const other = cssVarOf('--SmartThemeBotMesBlurTintColor') || nqcColorModTopBy('聊天气泡', /:not\([^)]*is_user|\.mes\[is_system/i) || nqcColorModTop('聊天气泡');
-    const inp = nqcColorModTop('输入条') || nqcColorReadStd('blur_tint_color');
-    const paint = function (el, bg) {
-        if (!el || !bg) return;
-        el.style.background = bg;
-        // 预览块上的字按底色深浅自动反色，深色气泡上不会出现黑字看不见
-        const c = nqcColorParse(bg);
-        let lum = 0.5;
-        if (c) lum = (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255;
-        el.style.color = lum > 0.6 ? 'rgba(0,0,0,0.86)' : 'rgba(255,255,255,0.92)';
-    };
-    paint(box.querySelector('.nqc-cl-pvbar'), bar);
-    const bs = box.querySelectorAll('.nqc-cl-pvb');
-    if (bs[0]) paint(bs[0], other);
-    if (bs[1]) paint(bs[1], mine);
-    paint(box.querySelector('.nqc-cl-pvin'), inp);
+    var node = el;
+    var deep = 0;
+    var texty = /mes_text|mes_text_edit|name_text|ch_name|timestamp|mes_info|send_textarea|#send_textarea/i.test((el.id || '') + ' ' + (el.className || ''));
+    while (node && node.nodeType === 1 && deep < 5) {
+        try {
+            var cs = win.getComputedStyle(node);
+            if (texty && deep === 0) {
+                push(cs.color);
+                push(cs.backgroundColor);
+            } else {
+                push(cs.backgroundColor);
+            }
+            ['::before', '::after'].forEach(function (ps) {
+                try {
+                    var p = win.getComputedStyle(node, ps);
+                    if (p && p.content !== 'none') {
+                        push(p.backgroundColor);
+                        if (texty) push(p.color);
+                    }
+                } catch (e) { /* 忽略 */ }
+            });
+        } catch (e) { /* 忽略 */ }
+        node = node.parentElement;
+        deep++;
+    }
+    return out;
+}
+
+// 在全部色板里找颜色一样的那个色块；优先「选择器真的命中这个元素」和用途对得上的
+function nqcMockFindColor(colors, use, el) {
+    if (!colors || !colors.length) return null;
+    var st = nqcColorState;
+    var want = colors.map(function (c) { return nqcColorParse(c); }).filter(Boolean);
+    var best = null;
+    (st.mods || []).forEach(function (mod) {
+        Object.keys(mod.items).forEach(function (k) {
+            var it = mod.items[k];
+            var c = nqcColorParse(it.text);
+            if (!c) return;
+            var hit = false;
+            var exact = false;
+            want.forEach(function (w) {
+                if (Math.abs(w.r - c.r) < 2 && Math.abs(w.g - c.g) < 2 && Math.abs(w.b - c.b) < 2) {
+                    hit = true;
+                    if (Math.abs((w.a == null ? 1 : w.a) - (c.a == null ? 1 : c.a)) < 0.03) exact = true;
+                }
+            });
+            if (!hit) return;
+            // 选择器能不能真的命中点到的这个元素——命中的那条就是画它的那条
+            var selHit = false;
+            if (el && it.sels && it.sels.length) {
+                for (var i = 0; i < it.sels.length; i++) {
+                    try { if (el.matches(it.sels[i])) { selHit = true; break; } } catch (e) { /* 选择器残缺就跳过 */ }
+                }
+            }
+            var score = it.count + (exact ? 800 : 0) + (it.use === use ? 2500 : 0) + (selHit ? 4000 : 0);
+            if (!best || score > best.score) best = { mod: mod.name, it: it, score: score };
+        });
+    });
+    return best;
+}
+
+// 点中界面某块 → 展开对应模块 → 点开那个色块（复用已有内联滑条）
+function nqcMockOpen(use, el) {
+    var st = nqcColorState;
+    var hit = null;
+    if (el) {
+        try {
+            hit = nqcMockFindColor(nqcMockColorsOf(el, el.ownerDocument.defaultView), use, el);
+            // 颜色撞得太泛（既没命中那条选择器、用途也不对），不如按用途找
+            if (hit && hit.score < 800) hit = null;
+        } catch (e) { hit = null; }
+    }
+    if (!hit) hit = nqcMockFind(use);
+    if (!hit && use === '我的气泡') hit = nqcMockFind('气泡底');
+    if (!hit) {
+        nqcMockTip('这块没找到对应颜色：' + use);
+        return;
+    }
+    st.filter = '';
+    var f = document.getElementById('nqc-cl-filter');
+    if (f) f.value = '';
+    st.open[hit.mod] = true;
+    st.expand[hit.mod] = true;
+    nqcColorCloseEditor(false);
+    nqcColorRender();
+    var sec = document.querySelector('.nqc-cl-mod[data-mod="' + hit.mod + '"]');
+    var chips = sec ? sec.querySelectorAll('.nqc-cl-chip') : [];
+    var target = null;
+    var want = hit.it.key;
+    var wantC = nqcColorParse(hit.it.text);
+    Array.prototype.forEach.call(chips, function (c) {
+        if (target) return;
+        var k = c.getAttribute('data-key');
+        if (k === want) { target = c; return; }
+        if (!wantC) return;
+        var cc = nqcColorParse(k || '');
+        if (cc && cc.r === wantC.r && cc.g === wantC.g && cc.b === wantC.b) target = c;
+    });
+    if (target) {
+        // 已经是这块的色块就不要再点一次（再点会把它收起来）
+        if (target.classList.contains('on')) {
+            if (target.scrollIntoView) target.scrollIntoView({ block: 'nearest' });
+        } else {
+            target.click();
+        }
+        nqcMockTip(use + ' 用的是这个色');
+    } else {
+        nqcMockTip('已打开 ' + hit.mod + ' 模块');
+    }
+}
+
+function nqcMockTip(txt) {
+    var el = document.getElementById('nqc-cl-tip');
+    if (!el) return;
+    el.textContent = txt;
+    clearTimeout(nqcMockTip._t);
+    nqcMockTip._t = setTimeout(function () {
+        el.textContent = '改完即生效';
+    }, 2600);
 }
 
 function nqcColorRender() {
@@ -7308,7 +7674,7 @@ function nqcColorRender() {
     nqcColorListEl.innerHTML = '';
     nqcColorListEl.appendChild(frag);
     nqcColorListEl.scrollTop = keepTop;
-    nqcColorRenderPv();
+    nqcMockEnsure();
 }
 
 function nqcColorRenderView(force) {
@@ -7754,7 +8120,7 @@ function nqcMountColorView() {
     nqcColorView.setAttribute('data-nqc-cv', '1');
 
     const rf = nqcColorView.querySelector('#nqc-cl-refresh');
-    if (rf) rf.addEventListener('click', function () { nqcColorRenderView(true); nqcColorTip('已重新读取'); });
+    if (rf) rf.addEventListener('click', function () { nqcColorRenderView(true); nqcMockReset(); nqcColorTip('已重新读取'); });
     const undo = nqcColorView.querySelector('#nqc-cl-undo');
     if (undo) undo.addEventListener('click', nqcColorUndo);
     const save = nqcColorView.querySelector('#nqc-cl-save');
@@ -7779,6 +8145,7 @@ function nqcSyncThemeMode() {
     if (nqcThemeView) nqcThemeView.classList.toggle('show', onTheme);
     if (nqcHotView) nqcHotView.classList.toggle('show', onHot);
     if (nqcColorView) nqcColorView.classList.toggle('show', onColor);
+    if (onColor) window.requestAnimationFrame(nqcMockEnsure);
     updateTabs();
 }
 
@@ -8208,12 +8575,8 @@ function buildPanel() {
         '</div>' +
         '<button type="button" class="nqc-cl-rf" id="nqc-cl-refresh" title="重新读取当前美化">' + NQC_SVG_REFRESH + '</button>' +
         '</div>' +
-        '<div class="nqc-cl-pv" id="nqc-cl-pv">' +
-        '<div class="nqc-cl-pvbar"><i class="nqc-cl-pvd"></i><b>顶栏</b></div>' +
-        '<div class="nqc-cl-pvrow"><span class="nqc-cl-pvb"><b>对方气泡</b></span></div>' +
-        '<div class="nqc-cl-pvrow r"><span class="nqc-cl-pvb"><b>我的气泡</b></span></div>' +
-        '<div class="nqc-cl-pvin"><b>输入条</b></div>' +
-        '</div>' +
+        '<div class="nqc-cl-mock" id="nqc-cl-mock"></div>' +
+        '<div class="nqc-cl-mocktip">点界面上的任意一块，就改它那块的颜色</div>' +
         '<div class="nqc-cl-search">' + NQC_SVG_SEARCH +
         '<input type="text" id="nqc-cl-filter" placeholder="搜索颜色或模块" autocomplete="off"></div>' +
         '<div class="nqc-cl-list" id="nqc-cl-list"></div>' +
