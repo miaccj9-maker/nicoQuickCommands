@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.26.1';
+const MODULE_VERSION = '1.27.0';
 // 这一份实例的身份证：热更换代后旧实例的 destroy 可能晚到，
 // 只认自己建的节点，才不会把新实例刚挂上的面板一起清掉（清掉就再也拉不出侧边栏）
 const NQC_OWNER = 'o' + Math.random().toString(36).slice(2, 9);
@@ -510,7 +510,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.26.1';
+    var MODULE_VERSION = '1.27.0';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -6824,8 +6824,49 @@ const NQC_COLOR_MODS = [
     ['欢迎页', /welcomepanel|recentchat|\.rcg-|#welcome/i],
     ['滑条控件', /input\[type="range"\]|\.neo-range|input\[type="number"\]|::-webkit-slider|::-moz-range/i],
     ['滚动条', /scrollbar/i],
-    ['全局底色', /(^|,)\s*(html|body|:root|\*|html\s+body)\s*$/i],
+    ['全局底色', /^(html|body|:root|\*)(\s*,\s*(html|body|:root|\*))*\s*$/i],
 ];
+
+// 选择器 → 这块颜色管界面哪一块（给色块下面那行小字用）
+// 顺序＝优先级：越具体的 id 越靠前，menu_button 这种到处都在的类名放到最后兜底
+const NQC_COLOR_USE = [
+    [/user_mes/i, '我的气泡'],
+    [/bot_mes/i, '对方气泡'],
+    [/mes_text|message_text/i, '气泡正文'],
+    [/mes_edit|mes_buttons|mes_button/i, '消息按钮'],
+    [/mesid|mesIDDisplay|mes_timer|tokenCounter/i, '楼层信息'],
+    [/mes_block|mes_bias/i, '气泡底'],
+    [/ch_name|name_text|timestamp/i, '角色名时间'],
+    [/avatar/i, '头像'],
+    [/send_textarea|#send_text/i, '输入框'],
+    [/send_but|#send_button/i, '发送键'],
+    [/qr--|quick.?repl/i, '快捷回复'],
+    [/extensionsmenu|#options_button|#option_|extensions_settings|char-management/i, '魔法棒菜单'],
+    [/leftsendform|rightsendform|nonqrformitems|send_form|send_holder|form_sheld|qr--bar/i, '输入条'],
+    [/#top-bar|#top-settings|top-settings-holder|top-bar|nav-toggle|online_status|#logo|#user-settings/i, '顶栏'],
+    [/left-nav-panel|drawer|worldinfo|bg_menu|#logs|bookmark/i, '侧栏抽屉'],
+    [/right-nav-panel|#rm_|persona|character_popup|avatar_crop/i, '角色面板'],
+    [/welcomepanel|recentchat|rcg-/i, '欢迎页'],
+    [/dialog|popup|toastr|select2|ctx-|options-content/i, '弹窗'],
+    [/loader|splash/i, '开屏'],
+    [/scrollbar/i, '滚动条'],
+    [/#chat\s+\.mes(::?before|::?after)?\s*$/i, '气泡装饰'],
+    [/#chat\b|\.mes\b/i, '聊天区'],
+];
+
+// 模块名的兜底归组用：只有整条选择器就是 html / body / :root 才算全局底色
+const NQC_GLOBAL_SEL = /^(html|body|:root|\*)(\s*,\s*(html|body|:root|\*))*\s*$/i;
+
+function nqcColorUse(sel, modName) {
+    const s = String(sel || '').trim();
+    for (let i = 0; i < NQC_COLOR_USE.length; i++) {
+        if (NQC_COLOR_USE[i][0].test(s)) return NQC_COLOR_USE[i][1];
+    }
+    if (NQC_GLOBAL_SEL.test(s)) return '全局底色';
+    if (/range|neo-range/i.test(s)) return '滑条';
+    if (/button|menu_button/i.test(s)) return '按钮';
+    return modName && modName !== '其他' ? modName : '其他元素';
+}
 
 let nqcColorState = {
     loaded: false,
@@ -6944,7 +6985,7 @@ function nqcColorTokens(css) {
         const ch = css.charAt(i);
         if (ch === '{') {
             const raw = css.slice(selStart, i).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ').trim();
-            const blk = { s: i + 1, e: css.length, sel: raw.slice(-220) };
+            const blk = { s: i + 1, e: css.length, sel: raw.length > 900 ? raw.slice(0, 900) : raw };
             blocks.push(blk);
             stack.push(blk);
         } else if (ch === '}') {
@@ -6964,7 +7005,7 @@ function nqcColorTokens(css) {
         for (let k = blocks.length - 1; k >= 0; k--) {
             if (blocks[k].s <= s && blocks[k].e >= e) { hit = blocks[k]; break; }
         }
-        res.push({ s: s, e: e, raw: m[0], key: nqcColorKey(m[0]), mod: nqcColorBucket(hit ? hit.sel : '') });
+        res.push({ s: s, e: e, raw: m[0], key: nqcColorKey(m[0]), mod: nqcColorBucket(hit ? hit.sel : ''), sel: hit ? hit.sel : '' });
     }
     return res;
 }
@@ -6981,8 +7022,12 @@ function nqcColorGroup(tokens) {
         }
         g.count++;
         let it = g.items[t.key];
-        if (!it) it = g.items[t.key] = { key: t.key, text: '', count: 0 };
+        if (!it) it = g.items[t.key] = { key: t.key, text: '', count: 0, sels: [], use: '' };
         it.count++;
+        if (t.sel) {
+            if (!it.use) it.use = nqcColorUse(t.sel, t.mod);
+            if (it.sels.length < 4 && it.sels.indexOf(t.sel) < 0) it.sels.push(t.sel);
+        }
         if (!it.text) {
             const c = nqcColorParse(t.key);
             it.text = c ? nqcColorText(c) : t.key;
@@ -7076,19 +7121,22 @@ function nqcColorCv(tag, cls, text) {
     return el;
 }
 
-function nqcColorChip(kind, key, text, count, label) {
+function nqcColorChip(kind, key, text, count, label, use, sel) {
     const chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'nqc-cl-chip';
     chip.setAttribute('data-kind', kind);
     chip.setAttribute('data-key', key);
-    chip.title = label || text;
+    chip.title = (use ? use + ' · ' : '') + (label || text) + (count > 1 ? ' · ' + count + ' 处' : '');
     const sw = document.createElement('span');
     sw.className = 'nqc-cl-sw';
     const c = nqcColorParse(text);
     sw.style.background = c ? nqcClrRgba(c) : text;
     chip.appendChild(sw);
-    chip.appendChild(nqcColorCv('span', 'nqc-cl-tx', label || text));
+    const tw = nqcColorCv('span', 'nqc-cl-tw');
+    tw.appendChild(nqcColorCv('span', 'nqc-cl-tx', label || text));
+    if (use) tw.appendChild(nqcColorCv('span', 'nqc-cl-use', use));
+    chip.appendChild(tw);
     if (count > 1) chip.appendChild(nqcColorCv('span', 'nqc-cl-n', String(count)));
     chip.addEventListener('click', function (e) {
         e.stopPropagation();
@@ -7102,6 +7150,9 @@ function nqcColorChip(kind, key, text, count, label) {
             mod: kind === 'css' ? label2mod(chip) : '',
             label: label || text,
             value: text,
+            use: use || '',
+            count: count || 0,
+            sel: sel || '',
         }, chip);
     });
     return chip;
@@ -7144,6 +7195,66 @@ function nqcColorSection(modName, cnt, open, body) {
     return sec;
 }
 
+// 挑模块里出现最多、又够实的一个颜色，用来画示意
+function nqcColorModTop(name) {
+    const st = nqcColorState;
+    const m = (st.mods || []).filter(function (x) { return x.name === name; })[0];
+    if (!m) return '';
+    let best = null;
+    Object.keys(m.items).forEach(function (k) {
+        const it = m.items[k];
+        const c = nqcColorParse(it.text);
+        if (c && c.a < 0.35) return;
+        if (!best || it.count > best.count) best = it;
+    });
+    return best ? best.text : '';
+}
+
+// 挑模块里「选择器命中某关键词」且出现最多、又够实的一个颜色（用来区分我的/对方气泡）
+function nqcColorModTopBy(name, re) {
+    const st = nqcColorState;
+    const m = (st.mods || []).filter(function (x) { return x.name === name; })[0];
+    if (!m) return '';
+    let best = null;
+    Object.keys(m.items).forEach(function (k) {
+        const it = m.items[k];
+        const sels = (it.sels || []).join(' , ');
+        if (!re.test(sels)) return;
+        const c = nqcColorParse(it.text);
+        if (c && c.a < 0.35) return;
+        if (!best || it.count > best.count) best = it;
+    });
+    return best ? best.text : '';
+}
+
+// 顶部那块「界面示意」：顶栏 / 对方气泡 / 我的气泡 / 输入条 各取当前主色
+function nqcColorRenderPv() {
+    const box = document.getElementById('nqc-cl-pv');
+    if (!box) return;
+    const bar = nqcColorModTop('顶栏') || nqcColorReadStd('blur_tint_color');
+    // 气泡真实底色就是酒馆这两个变量，直接读页面实时值，读不到再退回模块主色
+    const cssVarOf = function (n) {
+        try { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); } catch (e) { return ''; }
+    };
+    const mine = cssVarOf('--SmartThemeUserMesBlurTintColor') || nqcColorModTopBy('聊天气泡', /is_user/i) || nqcColorModTop('聊天楼层');
+    const other = cssVarOf('--SmartThemeBotMesBlurTintColor') || nqcColorModTopBy('聊天气泡', /:not\([^)]*is_user|\.mes\[is_system/i) || nqcColorModTop('聊天气泡');
+    const inp = nqcColorModTop('输入条') || nqcColorReadStd('blur_tint_color');
+    const paint = function (el, bg) {
+        if (!el || !bg) return;
+        el.style.background = bg;
+        // 预览块上的字按底色深浅自动反色，深色气泡上不会出现黑字看不见
+        const c = nqcColorParse(bg);
+        let lum = 0.5;
+        if (c) lum = (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255;
+        el.style.color = lum > 0.6 ? 'rgba(0,0,0,0.86)' : 'rgba(255,255,255,0.92)';
+    };
+    paint(box.querySelector('.nqc-cl-pvbar'), bar);
+    const bs = box.querySelectorAll('.nqc-cl-pvb');
+    if (bs[0]) paint(bs[0], other);
+    if (bs[1]) paint(bs[1], mine);
+    paint(box.querySelector('.nqc-cl-pvin'), inp);
+}
+
 function nqcColorRender() {
     if (!nqcColorListEl) return;
     const st = nqcColorState;
@@ -7177,7 +7288,7 @@ function nqcColorRender() {
         body.className = 'nqc-cl-chips';
         keys.slice(0, cap).forEach(function (k) {
             const it = mod.items[k];
-            body.appendChild(nqcColorChip('css', k, it.text, it.count, it.text));
+            body.appendChild(nqcColorChip('css', k, it.text, it.count, it.text, it.use, (it.sels && it.sels[0]) || ''));
         });
         if (keys.length > cap) {
             const more = document.createElement('button');
@@ -7197,6 +7308,7 @@ function nqcColorRender() {
     nqcColorListEl.innerHTML = '';
     nqcColorListEl.appendChild(frag);
     nqcColorListEl.scrollTop = keepTop;
+    nqcColorRenderPv();
 }
 
 function nqcColorRenderView(force) {
@@ -7290,6 +7402,14 @@ function nqcColorInlineBuild(cfg, hsl) {
     x.setAttribute('aria-label', '取消');
     hd.appendChild(x);
     box.appendChild(hd);
+
+    if (cfg.use || cfg.count) {
+        const eu = nqcColorCv('div', 'nqc-cl-eu');
+        if (cfg.use) eu.appendChild(nqcColorCv('span', 'nqc-cl-eut', cfg.use));
+        if (cfg.count > 1) eu.appendChild(nqcColorCv('span', 'nqc-cl-euc', cfg.count + ' 处'));
+        box.appendChild(eu);
+        if (cfg.sel) box.appendChild(nqcColorCv('div', 'nqc-cl-esel', cfg.sel));
+    }
 
     const hi = nqcColorSlimRow(box, '色调', 'h', 360, hsl.h, '°');
     const si = nqcColorSlimRow(box, '饱和', 's', 100, hsl.s, '%');
@@ -8087,6 +8207,12 @@ function buildPanel() {
         '<span class="nqc-cl-hero-sub" id="nqc-cl-sub">点任意色块即可改色</span>' +
         '</div>' +
         '<button type="button" class="nqc-cl-rf" id="nqc-cl-refresh" title="重新读取当前美化">' + NQC_SVG_REFRESH + '</button>' +
+        '</div>' +
+        '<div class="nqc-cl-pv" id="nqc-cl-pv">' +
+        '<div class="nqc-cl-pvbar"><i class="nqc-cl-pvd"></i><b>顶栏</b></div>' +
+        '<div class="nqc-cl-pvrow"><span class="nqc-cl-pvb"><b>对方气泡</b></span></div>' +
+        '<div class="nqc-cl-pvrow r"><span class="nqc-cl-pvb"><b>我的气泡</b></span></div>' +
+        '<div class="nqc-cl-pvin"><b>输入条</b></div>' +
         '</div>' +
         '<div class="nqc-cl-search">' + NQC_SVG_SEARCH +
         '<input type="text" id="nqc-cl-filter" placeholder="搜索颜色或模块" autocomplete="off"></div>' +
