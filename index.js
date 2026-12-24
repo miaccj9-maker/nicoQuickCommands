@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.28.1';
+const MODULE_VERSION = '1.28.2';
 // 这一份实例的身份证：热更换代后旧实例的 destroy 可能晚到，
 // 只认自己建的节点，才不会把新实例刚挂上的面板一起清掉（清掉就再也拉不出侧边栏）
 const NQC_OWNER = 'o' + Math.random().toString(36).slice(2, 9);
@@ -510,7 +510,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.28.1';
+    var MODULE_VERSION = '1.28.2';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -6850,7 +6850,7 @@ const NQC_COLOR_USE = [
     [/dialog|popup|toastr|select2|ctx-|options-content/i, '弹窗'],
     [/loader|splash/i, '开屏'],
     [/scrollbar/i, '滚动条'],
-    [/#chat\s+\.mes(::?before|::?after)?\s*$/i, '气泡装饰'],
+    [/#chat\s+\.mes(::?before|::?after)?\s*$/i, '气泡底'],
     [/#chat\b|\.mes\b/i, '聊天区'],
 ];
 
@@ -7146,13 +7146,15 @@ function nqcColorChip(kind, key, text, count, label, use, sel) {
             nqcColorCloseEditor(true);
             return;
         }
+        const hitUse = chip.getAttribute('data-hit-use') || '';
+        if (hitUse) chip.removeAttribute('data-hit-use');
         nqcColorOpenEditor({
             kind: kind,
             key: key,
             mod: kind === 'css' ? label2mod(chip) : '',
             label: label || text,
             value: text,
-            use: use || '',
+            use: hitUse || use || '',
             count: count || 0,
             sel: sel || '',
         }, chip);
@@ -7445,12 +7447,15 @@ function nqcMockBind(d) {
         e.preventDefault();
         e.stopPropagation();
         nqcMockHighlight(hit.el);
-        nqcMockOpen(hit.use, hit.el);
+        // 用真正点到的那个节点算颜色：命中表只会往上套到 .avatar 这类壳子，
+        // 而颜色常常在更里面的 img 上（描边色之类）
+        nqcMockOpen(hit.use, t);
     }, true);
 }
 
 // 点击命中表：从最里面往外套，谁先命中就是谁
 var NQC_MOCK_HIT = [
+    ['#extensionsMenuButton', '魔法棒菜单'],
     ['#options_button', '魔法棒菜单'],
     ['#extensionsMenu', '魔法棒菜单'],
     ['#qr--bar', '快捷回复'],
@@ -7551,6 +7556,376 @@ function nqcMockColorsOf(el, win) {
     return out;
 }
 
+// —— 主路径：把主题 CSS 真解析成规则表，按「哪条规则真的画在点了的这块上」认 ——
+// 只认「选择器命中这个节点（伪元素也要对上）」的 background / background-color / color；
+// 声明里是颜色字面量就落到那条色块，是 var(--X) 就落到主题色或主题自己定义的变量。
+// 这样点 A 不会再落到别处一条同色规则上，也不会因为元素是透明的就一路爬到父级。
+let nqcMockCssCache = { css: null, rules: null, tokByS: null, vars: null };
+
+function nqcMockPseudoN(s) {
+    return s ? '::' + String(s).replace(/^::?/, '').toLowerCase() : '';
+}
+
+function nqcMockPseudoOf(p) {
+    const m = /::?(?:before|after|placeholder|selection|marker|-webkit-[a-z-]+|-moz-[a-z-]+)\s*$/i.exec(p);
+    return m ? m[0] : '';
+}
+
+// CSS 文本 → 规则表（含 @media 里的规则）、颜色字面量按偏移建索引、变量定义表
+function nqcMockParseCss(css) {
+    const c = nqcMockCssCache;
+    if (c.css === css && c.rules) return c;
+    const rules = [];
+    const stack = [];
+    const n = css.length;
+    let i = 0;
+    let selStart = 0;
+    while (i < n) {
+        const ch = css.charAt(i);
+        if (ch === '/' && css.charAt(i + 1) === '*') {
+            const e = css.indexOf('*/', i + 2);
+            i = e < 0 ? n : e + 2;
+            selStart = i;
+            continue;
+        }
+        if (ch === '{') {
+            const sel = css.slice(selStart, i).replace(/\s+/g, ' ').trim();
+            if (sel.charAt(0) === '@') {
+                stack.push({ at: true });
+            } else {
+                const r = { sel: sel, s: i + 1, e: n, decls: [] };
+                rules.push(r);
+                stack.push(r);
+            }
+            i++;
+            selStart = i;
+            continue;
+        }
+        if (ch === '}') {
+            const top = stack.pop();
+            if (top && top.decls) top.e = i;
+            i++;
+            selStart = i;
+            continue;
+        }
+        if (ch === ';' && !stack.length) selStart = i + 1;
+        i++;
+    }
+    const tokByS = new Map();
+    nqcColorTokens(css).forEach(function (t) { tokByS.set(t.s, t); });
+    const vars = Object.create(null);
+    rules.forEach(function (r) {
+        const body = css.slice(r.s, r.e);
+        if (!body || body.indexOf('data:') >= 0) return;
+        let pos = 0;
+        while (pos < body.length) {
+            let semi = body.indexOf(';', pos);
+            if (semi < 0) semi = body.length;
+            const seg = body.slice(pos, semi);
+            const colon = seg.indexOf(':');
+            if (colon > 0) {
+                const prop = seg.slice(0, colon).replace(/\s+/g, '').toLowerCase();
+                const valRaw = seg.slice(colon + 1);
+                const vm = /var\(\s*(--[\w-]+)/.exec(valRaw);
+                const colors = [];
+                const cre = /#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)|hsla?\([^)]*\)/g;
+                let cm;
+                while ((cm = cre.exec(valRaw))) {
+                    colors.push({ abs: r.s + pos + colon + 1 + cm.index, raw: cm[0] });
+                }
+                r.decls.push({ prop: prop, v: vm ? vm[1] : '', colors: colors });
+                if (prop.indexOf('--') === 0 && colors.length && !vars[prop]) {
+                    vars[prop] = { abs: colors[0].abs, raw: colors[0].raw };
+                }
+            }
+            pos = semi + 1;
+        }
+    });
+    c.css = css;
+    c.rules = rules;
+    c.tokByS = tokByS;
+    c.vars = vars;
+    return c;
+}
+
+// 便宜的预筛：选择器文本里得出现这个节点的类名/id/标签，否则不可能命中
+function nqcMockSelMaybe(node, sel) {
+    if (!sel) return false;
+    const cls = node.classList;
+    if (cls) {
+        for (let i = 0; i < cls.length; i++) {
+            if (sel.indexOf('.' + cls[i]) >= 0) return true;
+        }
+    }
+    if (node.id && sel.indexOf('#' + node.id) >= 0) return true;
+    if (sel.indexOf('*') >= 0 || sel.indexOf('[') >= 0) return true;
+    return sel.toLowerCase().indexOf(node.tagName.toLowerCase()) >= 0;
+}
+
+// 这条选择器命中这个节点吗？命中就返回它作用于哪些伪元素（'' = 元素本身）
+function nqcMockRuleParts(node, sel) {
+    const parts = String(sel || '').split(',');
+    let out = null;
+    for (let i = 0; i < parts.length; i++) {
+        let p = parts[i].trim();
+        if (!p) continue;
+        const ps = nqcMockPseudoOf(p);
+        if (ps) p = p.slice(0, p.length - ps.length).trim();
+        if (!p) continue;
+        let ok = false;
+        try { ok = node.matches(p); } catch (e) { ok = false; }
+        if (!ok) continue;
+        const key = ps ? nqcMockPseudoN(ps) : '';
+        if (!out) out = [];
+        if (out.indexOf(key) < 0) out.push(key);
+    }
+    return out;
+}
+
+// 一条声明落到哪个颜色锚点：字面量 → 那条色块；var(--X) → 主题色或主题变量
+function nqcMockDeclEntry(decl, cache, ruleSel) {
+    if (decl.v) {
+        for (let i = 0; i < NQC_COLOR_STD.length; i++) {
+            if (NQC_COLOR_STD[i].v === decl.v) {
+                return { std: NQC_COLOR_STD[i], color: nqcColorReadStd(NQC_COLOR_STD[i].k), sel: ruleSel };
+            }
+        }
+        const vd = cache.vars[decl.v];
+        if (vd) {
+            const t = cache.tokByS.get(vd.abs);
+            if (t) return { mod: t.mod, key: t.key, color: vd.raw, sel: ruleSel };
+        }
+        return null;
+    }
+    if (!decl.colors.length) return null;
+    const t = cache.tokByS.get(decl.colors[0].abs);
+    if (!t) return null;
+    return { mod: t.mod, key: t.key, color: decl.colors[0].raw, sel: ruleSel };
+}
+
+function nqcMockSameColor(a, b) {
+    const x = nqcColorParse(a);
+    const y = nqcColorParse(b);
+    if (!x || !y) return false;
+    if (Math.abs(x.r - y.r) > 3 || Math.abs(x.g - y.g) > 3 || Math.abs(x.b - y.b) > 3) return false;
+    return Math.abs((x.a == null ? 1 : x.a) - (y.a == null ? 1 : y.a)) < 0.06;
+}
+
+// token → 色板里的色块（颜色改过之后 key 对不上，就按颜色近似在该模块里找）
+function nqcMockTokenItem(t) {
+    const mods = nqcColorState.mods || [];
+    const home = mods.filter(function (m) { return m.name === t.mod; });
+    const pools = home.length ? home : mods;
+    for (let i = 0; i < pools.length; i++) {
+        const it = pools[i].items[t.key];
+        if (it) return { mod: pools[i].name, it: it };
+    }
+    const c = nqcColorParse(t.raw);
+    if (!c) return null;
+    for (let i = 0; i < pools.length; i++) {
+        const ks = Object.keys(pools[i].items);
+        for (let j = 0; j < ks.length; j++) {
+            const cc = nqcColorParse(ks[j]);
+            if (!cc) continue;
+            if (Math.abs(cc.r - c.r) > 2 || Math.abs(cc.g - c.g) > 2 || Math.abs(cc.b - c.b) > 2) continue;
+            return { mod: pools[i].name, it: pools[i].items[ks[j]], loose: true };
+        }
+    }
+    return null;
+}
+
+// 点中的节点：由里往外，按主题 CSS 的真实规则算「这块是谁画的」
+function nqcMockTexty(node) {
+    if (!node || node.nodeType !== 1) return false;
+    const tag = node.tagName;
+    if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SMALL' || tag === 'P' || tag === 'SPAN' || tag === 'EM' || tag === 'I') {
+        return true;
+    }
+    if (/name_text|mes_text|timestamp|mes_info|ch_name/i.test(node.className || '')) return true;
+    const kids = node.childNodes;
+    for (let i = 0; i < kids.length; i++) {
+        if (kids[i].nodeType === 3 && String(kids[i].textContent).trim()) return true;
+    }
+    return false;
+}
+
+function nqcMockPaint(el) {
+    if (!el || !el.ownerDocument) return null;
+    const win = el.ownerDocument.defaultView;
+    if (!win) return null;
+    // 用复刻里那份 CSS 来算，保证「算出来的规则」和「看到的界面」是同一份
+    const tm = el.ownerDocument.getElementById ? el.ownerDocument.getElementById('nqc-m-theme') : null;
+    const mockCss = tm ? (tm.textContent || '') : '';
+    const live = document.getElementById('custom-style');
+    const cache = nqcMockParseCss(mockCss || (live ? (live.textContent || '') : nqcColorReadCss()));
+    const rules = cache.rules;
+    if (!rules || !rules.length) return null;
+    const nodes = [];
+    let n = el, dep = 0;
+    while (n && n.nodeType === 1 && dep < 8) { nodes.push(n); n = n.parentElement; dep++; }
+    const toHit = function (e) {
+        if (!e) return null;
+        if (e.std) return { std: e.std };
+        const h = nqcMockTokenItem({ mod: e.mod, key: e.key, raw: e.color });
+        if (!h) return null;
+        // 这条颜色是「按哪条规则画上来的」就标哪块的用途，别用同色条目里第一条规则的用途
+        h.use2 = nqcColorUse(e.sel, e.mod);
+        return h;
+    };
+    const recs = [];
+    for (let d = 0; d < nodes.length; d++) {
+        const node = nodes[d];
+        const rec = { node: node, bg: [], fg: [], bd: [], ps: { '::before': [], '::after': [] }, cs: null };
+        for (let i = 0; i < rules.length; i++) {
+            const r = rules[i];
+            if (!nqcMockSelMaybe(node, r.sel)) continue;
+            const psList = nqcMockRuleParts(node, r.sel);
+            if (!psList) continue;
+            for (let j = 0; j < r.decls.length; j++) {
+                const decl = r.decls[j];
+                const prop = decl.prop;
+                const isBg = prop === 'background' || prop === 'background-color';
+                const isFg = prop === 'color';
+                const isBd = prop.indexOf('border') === 0 && prop.indexOf('radius') < 0 &&
+                    prop.indexOf('width') < 0 && prop.indexOf('style') < 0;
+                if (!isBg && !isFg && !isBd) continue;
+                const e = nqcMockDeclEntry(decl, cache, r.sel);
+                if (!e) continue;
+                for (let k = 0; k < psList.length; k++) {
+                    const ps = psList[k];
+                    // 同类留一串候选，最后一条对不上实际渲染的颜色就往前退一条
+                    if (ps) (rec.ps[ps] || (rec.ps[ps] = [])).push(e);
+                    else if (isBg) rec.bg.push(e);
+                    else if (isFg) rec.fg.push(e);
+                    else rec.bd.push(e);
+                }
+            }
+        }
+        try { rec.cs = win.getComputedStyle(node); } catch (e) { rec.cs = null; }
+        if (rec.cs) recs.push(rec);
+    }
+    const pseudoCs = function (node, ps) {
+        try { return win.getComputedStyle(node, ps); } catch (e) { return null; }
+    };
+    const pickOne = function (list, color) {
+        if (!list || !list.length) return null;
+        for (let k = list.length - 1; k >= 0; k--) {
+            if (!nqcMockSameColor(list[k].color, color)) continue;
+            const h = toHit(list[k]);
+            if (h) return h;
+        }
+        return null;
+    };
+    // 底色（含伪元素画的底：气泡底这类就是伪元素画的）
+    const hitBg = function (rec) {
+        let h = pickOne(rec.bg, rec.cs.backgroundColor);
+        if (h) return h;
+        const psx = ['::before', '::after'];
+        for (let k = 0; k < psx.length; k++) {
+            const list = rec.ps[psx[k]];
+            if (!list || !list.length) continue;
+            const p = pseudoCs(rec.node, psx[k]);
+            if (!p || p.display === 'none') continue;
+            h = pickOne(list, p.backgroundColor);
+            if (h) return h;
+        }
+        return null;
+    };
+    const hitFg = function (rec) { return pickOne(rec.fg, rec.cs.color); };
+    const hitBd = function (rec) { return pickOne(rec.bd, rec.cs.borderTopColor); };
+    // 只有「自己装着字」的元素才优先算文字色，纯容器（#chat 这种）先找底
+    const texty = function (node) {
+        const tag = node.tagName;
+        if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SMALL' || tag === 'P' || tag === 'SPAN' || tag === 'EM' || tag === 'I') {
+            return true;
+        }
+        if (/name_text|mes_text|timestamp|mes_info|ch_name/i.test(node.className || '')) return true;
+        const kids = node.childNodes;
+        for (let i = 0; i < kids.length; i++) {
+            if (kids[i].nodeType === 3 && String(kids[i].textContent).trim()) return true;
+        }
+        return false;
+    };
+    if (recs.length) {
+        const text0 = texty(recs[0].node);
+        // 1) 点到的那一块：自己的底 → 自己的伪元素底 → 文字色 → 自己的描边
+        let hit = hitBg(recs[0]);
+        if (hit) return hit;
+        if (text0) {
+            hit = hitFg(recs[0]);
+            if (hit) return hit;
+        }
+        hit = hitBd(recs[0]);
+        if (hit) return hit;
+        // 2) 往外找底
+        for (let i = 1; i < recs.length; i++) {
+            hit = hitBg(recs[i]);
+            if (hit) return hit;
+        }
+        // 3) 点的是字，再往外找文字色
+        if (text0) {
+            for (let i = 1; i < recs.length; i++) {
+                hit = hitFg(recs[i]);
+                if (hit) return hit;
+            }
+        }
+        // 4) 最后才看外面的描边
+        for (let i = 1; i < recs.length; i++) {
+            hit = hitBd(recs[i]);
+            if (hit) return hit;
+        }
+    }
+    return null;
+}
+
+// 主题色兜底：规则里写的是 var(--X) 时主题 CSS 里没有颜色字面量，
+// 但实际渲染出来的就是十个主题色之一，按颜色反查回主题色
+function nqcMockStdOf(color) {
+    const c = nqcColorParse(color);
+    if (!c || c.a < 0.05) return null;
+    for (let i = 0; i < NQC_COLOR_STD.length; i++) {
+        const d = NQC_COLOR_STD[i];
+        if (nqcMockSameColor(nqcColorReadStd(d.k), color)) return d;
+    }
+    return null;
+}
+
+function nqcMockStdPaint(el) {
+    if (!el || !el.ownerDocument) return null;
+    const win = el.ownerDocument.defaultView;
+    if (!win) return null;
+    const nodes = [];
+    let n = el, dep = 0;
+    while (n && n.nodeType === 1 && dep < 6) { nodes.push(n); n = n.parentElement; dep++; }
+    for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i];
+        let cs = null;
+        try { cs = win.getComputedStyle(node); } catch (e) { cs = null; }
+        if (!cs) continue;
+        let sd = nqcMockStdOf(cs.backgroundColor);
+        if (sd) return sd;
+        const ps = ['::before', '::after'];
+        for (let k = 0; k < ps.length; k++) {
+            let p = null;
+            try { p = win.getComputedStyle(node, ps[k]); } catch (e) { p = null; }
+            if (!p || p.content === 'none') continue;
+            sd = nqcMockStdOf(p.backgroundColor);
+            if (sd) return sd;
+        }
+    }
+    // 文字色只对「点到的是字」才认，容器别被正文色抢走
+    if (nqcMockTexty(el)) {
+        for (let i = 0; i < nodes.length; i++) {
+            let cs = null;
+            try { cs = win.getComputedStyle(nodes[i]); } catch (e) { cs = null; }
+            if (!cs) continue;
+            const sd2 = nqcMockStdOf(cs.color);
+            if (sd2) return sd2;
+        }
+    }
+    return null;
+}
+
 // 找出「颜色一样 + 那条选择器真的画在这个节点上」的色块
 function nqcMockFindColor(cands, use, el) {
     if (!cands || !cands.length) return null;
@@ -7613,12 +7988,59 @@ function nqcMockModuleOf(el) {
 function nqcMockOpen(use, el) {
     var st = nqcColorState;
     var hit = null;
+    var bigArea = false;
     if (el) {
+        // 点到的是大片空白（聊天区外壳这种只靠背景图/mask 出的底）→ 落回面板底色
         try {
-            hit = nqcMockFindColor(nqcMockColorsOf(el, el.ownerDocument.defaultView), use, el);
-            // 颜色对上了但用途完全不是这块（常见于透明元素撞到父级颜色），改按用途找
-            if (hit && !hit.useOk && nqcMockFind(use)) hit = null;
-        } catch (e) { hit = null; }
+            var cb = el.getBoundingClientRect();
+            var vb = el.ownerDocument.defaultView;
+            var vh = vb.innerHeight || 0;
+            var vw = vb.innerWidth || 0;
+            bigArea = (/^(BODY|HTML)$/.test(el.tagName)) || (vh && vw && cb.height > vh * 0.35 && cb.width > vw * 0.5);
+        } catch (e) { bigArea = false; }
+        try { hit = nqcMockPaint(el); } catch (e) { hit = null; }
+        // 颜色值是按「同色合并」分组的，同一条颜色可能被好几个模块用；
+        // 点到哪块就以那条真实规则算出来的用途为准，别落到同色的别的模块里
+        if (hit && hit.use2 && hit.it && hit.it.text) {
+            try {
+                var alt = nqcMockFind(hit.use2);
+                if (alt && alt.it && alt.it.text) {
+                    var c1 = nqcColorParse(alt.it.text);
+                    var c2 = nqcColorParse(hit.it.text);
+                    if (c1 && c2 && c1.r === c2.r && c1.g === c2.g && c1.b === c2.b) {
+                        alt.use2 = hit.use2;
+                        hit = alt;
+                    }
+                }
+            } catch (e2) { /* 保底用原结果 */ }
+        }
+        if (!hit && bigArea) hit = { std: { k: 'blur_tint_color', name: '面板底色' } };
+        if (!hit) {
+            // 主题 CSS 里没写字面量（用了 var(--X)）时，落回十个主题色
+            try {
+                var sd = nqcMockStdPaint(el);
+                if (sd) hit = { std: sd };
+            } catch (e) { hit = null; }
+        }
+        if (!hit) {
+            try {
+                hit = nqcMockFindColor(nqcMockColorsOf(el, el.ownerDocument.defaultView), use, el);
+                // 颜色对上了但用途完全不是这块（常见于透明元素撞到父级颜色），改按用途找
+                if (hit && !hit.useOk && nqcMockFind(use)) hit = null;
+            } catch (e) { hit = null; }
+        }
+    }
+    if (hit && hit.std) {
+        st.open['主题色'] = true;
+        nqcColorCloseEditor(false);
+        nqcColorRender();
+        var stChip = document.querySelector('.nqc-cl-chip[data-kind="std"][data-key="' + hit.std.k + '"]');
+        if (stChip) {
+            if (!stChip.classList.contains('on')) stChip.click();
+            else if (stChip.scrollIntoView) stChip.scrollIntoView({ block: 'nearest' });
+        }
+        nqcMockTip(hit.std.name + ' · ' + nqcColorReadStd(hit.std.k));
+        return;
     }
     if (!hit) hit = nqcMockFind(use);
     if (!hit && use === '我的气泡') hit = nqcMockFind('气泡底');
@@ -7661,6 +8083,8 @@ function nqcMockOpen(use, el) {
         if (cc && cc.r === wantC.r && cc.g === wantC.g && cc.b === wantC.b) target = c;
     });
     if (target) {
+        // 这个色块是同色共用的，用途按「点到的那块」临时改一下再展开，避免张冠李戴
+        if (hit.use2) target.setAttribute('data-hit-use', hit.use2);
         // 已经是这块的色块就不要再点一次（再点会把它收起来）
         if (target.classList.contains('on')) {
             if (target.scrollIntoView) target.scrollIntoView({ block: 'nearest' });
@@ -7668,7 +8092,7 @@ function nqcMockOpen(use, el) {
             target.click();
         }
         if (hit.fallback) nqcMockTip(use + ' 没有单独颜色，先给 ' + hit.mod + ' 的主力色');
-        else nqcMockTip(use + ' · ' + hit.it.text);
+        else nqcMockTip((hit.use2 || hit.it.use || use) + ' · ' + hit.it.text);
     } else {
         nqcMockTip('已打开 ' + hit.mod + ' 模块');
     }
@@ -7967,6 +8391,16 @@ function nqcColorPreviewText(text) {
     const ed = st.edit;
     if (!ed) return;
     st.pendingText = text;
+    // 只是把面板打开、滑条没动过：别去重写 CSS（会把 #fff 这类原写法规范化，白白改动主题）
+    if (ed.value && text === ed.value) {
+        if (ed.kind === 'std') {
+            if (st.snapStd && st.snapStd !== text) nqcColorSetVar(ed.key, st.snapStd);
+        } else if (st.editNext && st.editNext !== st.snapCss) {
+            st.editNext = st.snapCss;
+            nqcColorInject(st.snapCss);
+        }
+        return;
+    }
     if (ed.kind === 'std') {
         nqcColorSetVar(ed.key, text);
         st.editNext = text;
@@ -8045,7 +8479,8 @@ function nqcColorCloseEditor(restore) {
     if (box) {
         box.classList.add('gone');
         setTimeout(function () {
-            if (box.parentNode) box.parentNode.removeChild(box);
+            // 手快连点时，别把刚打开的新滑条当成旧的收走
+            if (box.parentNode && st.editEl !== box) box.parentNode.removeChild(box);
         }, 150);
     }
     if (st.editChip && st.editChip.classList) st.editChip.classList.remove('on');
