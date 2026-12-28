@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.28.3';
+const MODULE_VERSION = '1.28.4';
 // 这一份实例的身份证：热更换代后旧实例的 destroy 可能晚到，
 // 只认自己建的节点，才不会把新实例刚挂上的面板一起清掉（清掉就再也拉不出侧边栏）
 const NQC_OWNER = 'o' + Math.random().toString(36).slice(2, 9);
@@ -510,7 +510,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.28.3';
+    var MODULE_VERSION = '1.28.4';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -7468,6 +7468,7 @@ function nqcMockBuild() {
     st.css = '';
     nqcMockSync();
     nqcMockBind(d);
+    try { nqcPickBind(d); if (nqcPick.on) nqcPickBuild(); } catch (e) { }
     setTimeout(nqcMockSyncVars, 1200);
     // 滚到最新一条
     try {
@@ -8147,6 +8148,280 @@ function nqcMockTip(txt) {
     }, 2600);
 }
 
+/* ===== 吸管取色：像画画 App 的取色针，拖到哪一块就精准定位哪一块 ===== */
+var nqcPick = { on: false, doc: null, el: null, chain: [], idx: 0, last: { x: 0, y: 0 }, raf: 0 };
+var NQC_PICK_EXTRA = [
+    ['#chat', '聊天区'],
+    ['.mes_text', '气泡正文'],
+    ['.name_text', '角色名'],
+    ['.timestamp', '时间'],
+    ['.mes_info', '楼层信息'],
+    ['.mes_buttons', '消息按钮'],
+    ['.mesAvatarWrapper', '头像']
+];
+
+function nqcPickLiveDoc() {
+    var d = (nqcMockState && nqcMockState.doc) || nqcPick.doc;
+    if (d && d.body) nqcPick.doc = d;
+    return nqcPick.doc;
+}
+
+function nqcPickEl(id) {
+    var d = nqcPick.doc;
+    return d && d.getElementById ? d.getElementById(id) : null;
+}
+
+/* 在复刻界面里铺一层取色层：准星、目标描边、色值标签 */
+function nqcPickBuild() {
+    var d = nqcPickLiveDoc();
+    if (!d || !d.body) return;
+    var old = d.getElementById('nqc-pick-layer');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    var layer = d.createElement('div');
+    layer.id = 'nqc-pick-layer';
+    layer.setAttribute('style', 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483000;pointer-events:none;');
+    layer.innerHTML =
+        '<div id="nqc-pick-box" style="position:absolute;display:none;border:2px solid #2b8cff;border-radius:5px;background:rgba(43,140,255,.07);box-shadow:inset 0 0 0 1px rgba(255,255,255,.85);pointer-events:none;"></div>' +
+        '<div id="nqc-pick-dot" style="position:absolute;display:none;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.28),0 2px 6px rgba(0,0,0,.26);pointer-events:none;"></div>' +
+        '<div id="nqc-pick-tag" style="position:absolute;display:none;padding:5px 8px;border-radius:8px;background:#111114;color:#fff;font:600 11px/1.35 -apple-system,BlinkMacSystemFont,sans-serif;white-space:nowrap;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,.24);"></div>';
+    d.body.appendChild(layer);
+    if (!d.getElementById('nqc-pick-css')) {
+        var st = d.createElement('style');
+        st.id = 'nqc-pick-css';
+        st.textContent = 'body.nqc-picking,body.nqc-picking #chat,body.nqc-picking #sheld{touch-action:none!important;}body.nqc-picking,body.nqc-picking *{cursor:crosshair!important;}';
+        (d.head || d.documentElement).appendChild(st);
+    }
+    d.body.classList.add('nqc-picking');
+}
+
+function nqcPickClear() {
+    var d = nqcPick.doc;
+    if (d) {
+        if (d.body) d.body.classList.remove('nqc-picking');
+        var l = d.getElementById ? d.getElementById('nqc-pick-layer') : null;
+        if (l && l.parentNode) l.parentNode.removeChild(l);
+    }
+    nqcPick.el = null;
+    nqcPick.chain = [];
+    nqcPick.idx = 0;
+}
+
+function nqcPickCur() {
+    return (nqcPick.chain && nqcPick.chain[nqcPick.idx]) || null;
+}
+
+function nqcPickShort(el) {
+    if (!el) return '';
+    if (el.id) return '#' + el.id;
+    var cn = (el.className && typeof el.className === 'string') ? el.className.split(/\s+/)[0] : '';
+    if (cn) return '.' + cn;
+    return String(el.tagName || '').toLowerCase();
+}
+
+function nqcPickUseName(el) {
+    if (!el) return '';
+    var i;
+    for (i = 0; i < NQC_MOCK_HIT.length; i++) {
+        try { if (el.matches && el.matches(NQC_MOCK_HIT[i][0])) return NQC_MOCK_HIT[i][1]; } catch (e) { }
+    }
+    for (i = 0; i < NQC_PICK_EXTRA.length; i++) {
+        try { if (el.matches && el.matches(NQC_PICK_EXTRA[i][0])) return NQC_PICK_EXTRA[i][1]; } catch (e) { }
+    }
+    var m = '';
+    try { m = nqcMockModuleOf(el); } catch (e) { m = ''; }
+    return m || nqcPickShort(el);
+}
+
+/* 轻量取色：只读 computed，够快，拖动时每帧都能跑 */
+function nqcPickInfo(el) {
+    var out = { name: '', hex: '', color: '', use: '' };
+    if (!el) return out;
+    var win = el.ownerDocument && el.ownerDocument.defaultView;
+    var cs = null;
+    try { cs = win.getComputedStyle(el); } catch (e) { cs = null; }
+    out.use = nqcPickUseName(el);
+    out.name = out.use;
+    if (!cs) return out;
+    var isTrans = function (c) { return !c || c === 'transparent' || c.indexOf('rgba(0, 0, 0, 0)') === 0; };
+    var bg = cs.backgroundColor || '';
+    var fg = cs.color || '';
+    var bd = cs.borderTopColor || '';
+    var texty = false;
+    try { texty = !!nqcMockTexty(el); } catch (e) { texty = false; }
+    var pick = '';
+    if (texty && !isTrans(fg)) pick = fg;
+    if (!pick && !isTrans(bg)) pick = bg;
+    if (!pick) {
+        try { var pb = win.getComputedStyle(el, '::before').backgroundColor; if (!isTrans(pb)) pick = pb; } catch (e) { }
+    }
+    if (!pick) {
+        try { var pa = win.getComputedStyle(el, '::after').backgroundColor; if (!isTrans(pa)) pick = pa; } catch (e) { }
+    }
+    if (!pick && !isTrans(bd)) pick = bd;
+    if (!pick) pick = fg || '';
+    out.color = pick;
+    var p = null;
+    try { p = nqcColorParse(pick); } catch (e) { p = null; }
+    out.hex = p ? nqcColorHex(p) : String(pick || '无底色');
+    return out;
+}
+
+function nqcPickPaint() {
+    nqcPick.raf = 0;
+    var el = nqcPickCur();
+    var box = nqcPickEl('nqc-pick-box');
+    var dot = nqcPickEl('nqc-pick-dot');
+    var tag = nqcPickEl('nqc-pick-tag');
+    if (!box || !dot || !tag || !el) return;
+    var r = null;
+    try { r = el.getBoundingClientRect(); } catch (e) { r = null; }
+    if (!r) return;
+    var info = nqcPickInfo(el);
+    box.style.display = 'block';
+    box.style.left = Math.max(0, r.left) + 'px';
+    box.style.top = Math.max(0, r.top) + 'px';
+    box.style.width = Math.max(1, r.width) + 'px';
+    box.style.height = Math.max(1, r.height) + 'px';
+    dot.style.display = 'block';
+    dot.style.left = nqcPick.last.x + 'px';
+    dot.style.top = nqcPick.last.y + 'px';
+    dot.style.background = (info.hex && info.hex.charAt(0) === '#') ? info.hex : '#2b8cff';
+    tag.style.display = 'block';
+    tag.textContent = (info.name || '') + ' · ' + (info.hex || '');
+    var vw = 0, vh = 0;
+    try { vw = nqcPick.doc.defaultView.innerWidth; vh = nqcPick.doc.defaultView.innerHeight; } catch (e) { }
+    var tx = nqcPick.last.x + 14, ty = nqcPick.last.y + 14;
+    if (vw && tx + 168 > vw) tx = Math.max(6, nqcPick.last.x - 172);
+    if (vh && ty + 32 > vh) ty = Math.max(6, nqcPick.last.y - 36);
+    tag.style.left = tx + 'px';
+    tag.style.top = ty + 'px';
+}
+
+function nqcPickTrack() {
+    if (!nqcPick.on) return;
+    var d = nqcPick.doc;
+    if (!d) return;
+    var el = null;
+    try { el = d.elementFromPoint(nqcPick.last.x, nqcPick.last.y); } catch (e) { el = null; }
+    if (!el) return;
+    if (el.closest && el.closest('#nqc-pick-layer')) return;
+    if (el !== nqcPick.el) {
+        nqcPick.el = el;
+        nqcPick.chain = [];
+        var n = el, dep = 0;
+        while (n && n.nodeType === 1 && dep < 10) {
+            nqcPick.chain.push(n);
+            n = n.parentElement;
+            dep++;
+        }
+        nqcPick.idx = 0;
+    }
+    if (!nqcPick.raf) {
+        var vw = d.defaultView;
+        if (vw && vw.requestAnimationFrame) nqcPick.raf = vw.requestAnimationFrame(nqcPickPaint);
+        else nqcPick.raf = setTimeout(nqcPickPaint, 16);
+    }
+}
+
+/* 滚轮 / 上下键在「里一层 ↔ 外一层」之间换，选错层不用重新拖 */
+function nqcPickStep(dir) {
+    if (!nqcPick.chain.length) return;
+    var i = nqcPick.idx + dir;
+    if (i < 0) i = 0;
+    if (i > nqcPick.chain.length - 1) i = nqcPick.chain.length - 1;
+    nqcPick.idx = i;
+    nqcPickPaint();
+    var info = nqcPickInfo(nqcPickCur());
+    nqcPickToast((dir < 0 ? '往里一层：' : '往外一层：') + (info.use || '') + ' · ' + (info.hex || ''));
+}
+
+function nqcPickCommit() {
+    var el = nqcPickCur();
+    if (!el) return;
+    var info = nqcPickInfo(el);
+    var use = info.use || '气泡底';
+    try { nqcMockHighlight(el); } catch (e) { }
+    try { nqcMockOpen(use, el); } catch (e) { }
+    nqcPickToast(use + ' · ' + (info.hex || '') + ' 已定位');
+}
+
+function nqcPickToast(txt) {
+    try { nqcColorTip(txt); } catch (e) { }
+    var t = document.getElementById('nqc-pick-txt');
+    if (!t) return;
+    t.textContent = txt;
+    clearTimeout(nqcPickToast._t);
+    nqcPickToast._t = setTimeout(function () {
+        if (!t) return;
+        t.textContent = nqcPick.on
+            ? '吸管已打开：拖到任意一块上松开就交给它（滚轮换层级，Esc 退出）'
+            : '点界面上的任意一块，就改它那块的颜色';
+    }, 2600);
+}
+
+function nqcPickSet(on) {
+    nqcPick.on = !!on;
+    var btn = document.getElementById('nqc-pick-toggle');
+    if (btn) {
+        btn.classList.toggle('on', nqcPick.on);
+        btn.setAttribute('aria-pressed', nqcPick.on ? 'true' : 'false');
+    }
+    var t = document.getElementById('nqc-pick-txt');
+    if (t) {
+        t.textContent = nqcPick.on
+            ? '吸管已打开：拖到任意一块上松开就交给它（滚轮换层级，Esc 退出）'
+            : '点界面上的任意一块，就改它那块的颜色';
+    }
+    if (nqcPick.on) {
+        nqcPickLiveDoc();
+        nqcPickBuild();
+        nqcPickBind(nqcPick.doc);
+    } else {
+        nqcPickClear();
+    }
+}
+
+function nqcPickBind(d) {
+    if (!d || d.__nqcPickBound) return;
+    d.__nqcPickBound = true;
+    d.addEventListener('pointermove', function (e) {
+        if (!nqcPick.on) return;
+        nqcPick.last = { x: e.clientX, y: e.clientY };
+        nqcPickTrack();
+    }, true);
+    d.addEventListener('pointerdown', function (e) {
+        if (!nqcPick.on) return;
+        nqcPick.last = { x: e.clientX, y: e.clientY };
+        nqcPickTrack();
+        e.preventDefault();
+        e.stopPropagation();
+    }, true);
+    d.addEventListener('pointerup', function (e) {
+        if (!nqcPick.on) return;
+        e.preventDefault();
+        e.stopPropagation();
+        nqcPick.last = { x: e.clientX, y: e.clientY };
+        nqcPickTrack();
+        nqcPickCommit();
+    }, true);
+    d.addEventListener('click', function (e) {
+        if (!nqcPick.on) return;
+        e.preventDefault();
+        e.stopPropagation();
+    }, true);
+    d.addEventListener('wheel', function (e) {
+        if (!nqcPick.on) return;
+        e.preventDefault();
+        nqcPickStep(e.deltaY > 0 ? 1 : -1);
+    }, { capture: true, passive: false });
+    d.addEventListener('keydown', function (e) {
+        if (!nqcPick.on) return;
+        if (e.key === 'ArrowUp') { nqcPickStep(1); e.preventDefault(); }
+        else if (e.key === 'ArrowDown') { nqcPickStep(-1); e.preventDefault(); }
+        else if (e.key === 'Escape') { nqcPickSet(false); e.preventDefault(); }
+    }, true);
+}
+
 function nqcColorRender() {
     if (!nqcColorListEl) return;
     const st = nqcColorState;
@@ -8662,6 +8937,12 @@ function nqcMountColorView() {
     if (undo) undo.addEventListener('click', nqcColorUndo);
     const save = nqcColorView.querySelector('#nqc-cl-save');
     if (save) save.addEventListener('click', nqcColorSaveTheme);
+    const pk = nqcColorView.querySelector('#nqc-pick-toggle');
+    if (pk) pk.addEventListener('click', function () { nqcPickSet(!nqcPick.on); });
+    if (!document.__nqcPickKey) {
+        document.__nqcPickKey = 1;
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && nqcPick.on) nqcPickSet(false); });
+    }
     if (nqcColorFilterEl) {
         nqcColorFilterEl.addEventListener('input', function () {
             nqcColorState.filter = nqcColorFilterEl.value || '';
@@ -9113,7 +9394,9 @@ function buildPanel() {
         '<button type="button" class="nqc-cl-rf" id="nqc-cl-refresh" title="重新读取当前美化">' + NQC_SVG_REFRESH + '</button>' +
         '</div>' +
         '<div class="nqc-cl-mock" id="nqc-cl-mock"></div>' +
-        '<div class="nqc-cl-mocktip">点界面上的任意一块，就改它那块的颜色</div>' +
+        '<div class="nqc-cl-mocktip"><span id="nqc-pick-txt">点界面上的任意一块，就改它那块的颜色</span>' +
+        '<button type="button" class="nqc-pick-btn" id="nqc-pick-toggle" title="吸管：拖到任意一块上松开，精准定位它的颜色" aria-pressed="false">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.6 3.4a2.7 2.7 0 0 1 3.8 3.8l-2.1 2.1"></path><path d="M13.3 5.7 18 10.4"></path><path d="M11.7 7.3 5 14a3.1 3.1 0 0 0-.8 2.9l.5 2.2 2.2.5a3.1 3.1 0 0 0 2.9-.8l6.7-6.7"></path><path d="M4.1 19.7 2 21.8"></path></svg><span>吸管</span></button></div>' +
         '<div class="nqc-cl-search">' + NQC_SVG_SEARCH +
         '<input type="text" id="nqc-cl-filter" placeholder="搜索颜色或模块" autocomplete="off"></div>' +
         '<div class="nqc-cl-list" id="nqc-cl-list"></div>' +
