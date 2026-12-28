@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.28.2';
+const MODULE_VERSION = '1.28.3';
 // 这一份实例的身份证：热更换代后旧实例的 destroy 可能晚到，
 // 只认自己建的节点，才不会把新实例刚挂上的面板一起清掉（清掉就再也拉不出侧边栏）
 const NQC_OWNER = 'o' + Math.random().toString(36).slice(2, 9);
@@ -510,7 +510,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.28.2';
+    var MODULE_VERSION = '1.28.3';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -653,6 +653,7 @@ var nqcArchive = (function(){
     var wbPickerClose = null;
     var wbPlanModalEl = null;
     var wbPlanModalClose = null;
+    var wbOpenSeq = 0;
     var wbApplyTimer = null;
     var wbApplying = false;
     var wbApplyChain = Promise.resolve();
@@ -2592,8 +2593,47 @@ var nqcArchive = (function(){
     async function openWorldbookPlanModal(world, existing){
         if(!world) return;
         if(wbPlanModalEl) closeWorldbookPlanModal();
+
+        /* 以前要等世界书读完、再把几千个条目全部建好 DOM 才肯显示，
+           点下去会有好几秒像没反应。这里先立骨架给个进度，读完再填内容。 */
+        var reqId = ++wbOpenSeq;
+        var topHost = document.getElementById('nqc-wb-top');
+        if (!topHost) {
+            topHost = document.createElement('div');
+            topHost.id = 'nqc-wb-top';
+            document.documentElement.appendChild(topHost);
+        }
+        var host = topHost;
+        var modal = document.createElement('div');
+        modal.id = 'nqc-wb-modal';
+        modal.className = 'nqc-wb-modal';
+        modal.setAttribute('role', 'dialog');
+        modal.setAttribute('aria-modal', 'true');
+        var card = document.createElement('div');
+        card.className = 'nqc-wb-card';
+        card.addEventListener('click', function(ev){ ev.stopPropagation(); });
+        var loading = document.createElement('div');
+        loading.className = 'nqc-wb-loading';
+        var loadingTxt = document.createElement('span');
+        loadingTxt.textContent = '正在读取世界书…';
+        loading.appendChild(loadingTxt);
+        card.appendChild(loading);
+        modal.appendChild(card);
+        host.appendChild(modal);
+        wbPlanModalEl = modal;
+        wbPlanModalClose = function(){
+            if(modal.parentNode) try{ modal.parentNode.removeChild(modal); }catch(e){}
+            if(wbPlanModalEl === modal) wbPlanModalEl = null;
+            wbPlanModalClose = null;
+        };
+        try{ applyAccentTheme(); }catch(e){}
+
         var m = await ensureWiModule();
-        if(!m){ nqcToast('世界书模块未就绪，请刷新页面'); return; }
+        if(reqId !== wbOpenSeq || !modal.parentNode) return;
+        if(!m){
+            loadingTxt.textContent = '世界书模块未就绪，请刷新页面';
+            return;
+        }
         var data = null;
         try{ data = await m.loadWorldInfo(world); }catch(e){}
         if(!data || !data.entries){
@@ -2603,10 +2643,12 @@ var nqcArchive = (function(){
                 if(data && data.entries) world = retryWorld;
             }
         }
+        if(reqId !== wbOpenSeq || !modal.parentNode) return;
         if(!data || !data.entries){
-            nqcToast('读取世界书失败：' + world);
+            loadingTxt.textContent = '读取世界书失败：' + world;
             return;
         }
+        if(loading.parentNode) loading.parentNode.removeChild(loading);
         var all = Object.keys(data.entries).map(function(uid){ return { uid:uid, entry:data.entries[uid] || {} }; });
         all.sort(function(a, b){
             var oa = Number(a.entry.order);
@@ -2624,24 +2666,6 @@ var nqcArchive = (function(){
                 state[item.uid] = !item.entry.disable;
             }
         });
-
-        // 主题/宿主可能给 body 加 transform，导致 position:fixed 失效、弹窗被压到最底层。
-        // 将弹窗挂到 html 下的独立顶层容器，彻底脱离 body 的层叠上下文。
-        var topHost = document.getElementById('nqc-wb-top');
-        if (!topHost) {
-            topHost = document.createElement('div');
-            topHost.id = 'nqc-wb-top';
-            document.documentElement.appendChild(topHost);
-        }
-        var host = topHost;
-        var modal = document.createElement('div');
-        modal.id = 'nqc-wb-modal';
-        modal.className = 'nqc-wb-modal';
-        modal.setAttribute('role', 'dialog');
-        modal.setAttribute('aria-modal', 'true');
-        var card = document.createElement('div');
-        card.className = 'nqc-wb-card';
-        card.addEventListener('click', function(ev){ ev.stopPropagation(); });
 
         var head = document.createElement('div');
         head.className = 'nqc-wb-cardhead';
@@ -2698,8 +2722,6 @@ var nqcArchive = (function(){
         try{
             isCoarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
         }catch(e){}
-        var frag = document.createDocumentFragment();
-
         function paintRow(row, uid){
             var on = !!state[uid];
             var next = on ? '1' : '0';
@@ -2708,7 +2730,7 @@ var nqcArchive = (function(){
             row.dataset.on = next;
             row.setAttribute('aria-pressed', on ? 'true' : 'false');
         }
-        all.forEach(function(item){
+        function buildRow(item){
             var row = document.createElement('button');
             row.type = 'button';
             row.className = 'nqc-wb-entry';
@@ -2731,9 +2753,26 @@ var nqcArchive = (function(){
             row.dataset.search = (titleText + ' ' + keyText + ' ' + item.uid).toLowerCase();
             row.title = keyText ? (titleText + ' · ' + keyText) : titleText;
             paintRow(row, item.uid);
-            frag.appendChild(row);
-        });
-        list.appendChild(frag);
+            return row;
+        }
+        /* 几千个条目一次性建 DOM 会把主线程堵上好几秒，弹窗看着像没打开。
+           这里按帧分批填：第一帧就有内容，剩下的后续帧补，不再卡住。 */
+        var rowPos = 0;
+        function flushRows(){
+            if(reqId !== wbOpenSeq || !modal.parentNode) return;
+            var f = document.createDocumentFragment();
+            var end = Math.min(rowPos + 90, all.length);
+            for(; rowPos < end; rowPos++){
+                f.appendChild(buildRow(all[rowPos]));
+            }
+            list.appendChild(f);
+            if(rowPos < all.length){
+                requestAnimationFrame(flushRows);
+            }else if(search && search.value.trim()){
+                applySearchFilter();
+            }
+        }
+        flushRows();
 
         var empty = document.createElement('div');
         empty.className = 'nqc-wb-listempty';
