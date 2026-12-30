@@ -78,7 +78,7 @@ import { saveSettingsDebounced, saveSettings, getRequestHeaders } from '../../..
 import { extension_settings } from '../../../../scripts/extensions.js';
 
 const MODULE_NAME = 'nicoQuickCommands';
-const MODULE_VERSION = '1.28.4';
+const MODULE_VERSION = '1.28.5';
 // 这一份实例的身份证：热更换代后旧实例的 destroy 可能晚到，
 // 只认自己建的节点，才不会把新实例刚挂上的面板一起清掉（清掉就再也拉不出侧边栏）
 const NQC_OWNER = 'o' + Math.random().toString(36).slice(2, 9);
@@ -510,7 +510,7 @@ function nqcToast(msg) {
    扩展重载时解绑旧事件、断开旧 Observer、清理定时器，不叠加、不卡顿。 */
 var nqcArchive = (function(){
     var MODULE_NAME = 'chat-archive-manager';
-    var MODULE_VERSION = '1.28.4';
+    var MODULE_VERSION = '1.28.5';
 
     /* ---------- 酒馆上下文桥接（防御式，取不到不拖垮主面板） ---------- */
     function getContext(){
@@ -881,6 +881,11 @@ var nqcArchive = (function(){
     function effectivePersonaBinding(avatar, fileName, options){
         ensureSettings();
         var b = personaBindings[noteKey(avatar, fileName)];
+        // 同一份存档可能被记成 xxx.jsonl / xxx.json / 无后缀 三种写法；精确键没命中就按去后缀再比一次
+        if(!b || !b.avatar){
+            var leg = explicitPersonaBindingFor(avatar, fileName);
+            if(leg && leg.avatar) b = leg;
+        }
         if(b && b.avatar) return { avatar:b.avatar, name:b.name, explicit:true };
         var list = options || characterPersonaOptions(avatar);
         if(!list.length) return null;
@@ -9842,6 +9847,40 @@ function updateIdentity() {
     const pu = c.powerUserSettings || {};
     const personas = pu.personas || {};
     let personaAvatar = (c.chatMetadata && c.chatMetadata.persona) || pu.default_persona || '';
+    /* 存档显式绑定的用户设定优先：这份存档绑了 A 就显示 A，
+       不再被酒馆全局的默认面具、或上一次残留的 chatMetadata.persona 盖掉（表现为“绑了 A 显示 B 头像”） */
+    let boundPersona = '';
+    try {
+        const esBox = (c.extensionSettings || c.extension_settings || {})['chat-archive-manager'];
+        const pb = (esBox && esBox.personaBindings) || {};
+        const cIdx0 = (c.characterId === null || c.characterId === undefined || c.characterId === '') ? -1 : Number(c.characterId);
+        const ch0 = (Array.isArray(c.characters) && Number.isInteger(cIdx0) && cIdx0 >= 0) ? c.characters[cIdx0] : null;
+        const av0 = ch0 && ch0.avatar ? String(ch0.avatar) : '';
+        const base0 = String(c.chatId || '').replace(/\.jsonl$/i, '').replace(/\.json$/i, '');
+        if (av0 && base0) {
+            const cands = [av0 + '::' + base0 + '.jsonl', av0 + '::' + base0, av0 + '::' + base0 + '.json'];
+            for (let i0 = 0; i0 < cands.length; i0++) {
+                const hit0 = pb[cands[i0]];
+                if (hit0 && hit0.avatar) { boundPersona = String(hit0.avatar); break; }
+            }
+        }
+        if (!boundPersona && base0) {
+            const want0 = base0.toLowerCase();
+            for (const k0 in pb) {
+                const sep0 = k0.indexOf('::');
+                if (sep0 < 0) continue;
+                const file0 = String(k0.slice(sep0 + 2)).replace(/\.(jsonl|json)$/i, '').toLowerCase();
+                if (file0 !== want0) continue;
+                if (pb[k0] && pb[k0].avatar) { boundPersona = String(pb[k0].avatar); break; }
+            }
+        }
+    } catch (e0) { boundPersona = ''; }
+    if (boundPersona) {
+        if (personaAvatar && String(personaAvatar) !== boundPersona) {
+            try { console.log('[nqc-persona] 顶栏按存档绑定显示', { bound: boundPersona, was: String(personaAvatar) }); } catch (e1) {}
+        }
+        personaAvatar = boundPersona;
+    }
     if (!personaAvatar && c.name1) {
         for (const k in personas) {
             if (personas[k] === c.name1) { personaAvatar = k; break; }
